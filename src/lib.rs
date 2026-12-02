@@ -10,8 +10,11 @@
 //! - [`meta`]/[`error`]: shared types
 
 pub mod attribution;
+pub mod cli;
+pub mod commands;
 pub mod error;
 pub mod handoff;
 pub mod meta;
 pub mod shadow_git;
+pub mod tui;
 pub mod watcher;

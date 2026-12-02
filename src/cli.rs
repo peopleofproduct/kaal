@@ -1,0 +1,59 @@
+//! clap CLI definitions.
+
+use clap::{Args, Parser, Subcommand};
+
+#[derive(Debug, Parser)]
+#[command(name = "kaal", version, about = "Shadow-Git Time Machine and Cross-Agent Context Handoff")]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[derive(Debug, Args)]
+pub struct RewindArgs {
+    /// Steps back from HEAD (e.g. --steps 3).
+    #[arg(long, conflicts_with_all = ["agent", "to"])]
+    pub steps: Option<usize>,
+    /// Selectively undo mutations attributed to this agent.
+    #[arg(long, conflicts_with_all = ["steps", "to"])]
+    pub agent: Option<String>,
+    /// Rewind to a specific snapshot id (sha or prefix).
+    #[arg(long)]
+    pub to: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Command {
+    /// Watch the working tree and create shadow snapshots on every change.
+    Watch,
+
+    /// Interactive timeline scrubber (also the default when run with no args).
+    Ui,
+
+    /// Rewind the working tree to a prior snapshot.
+    Rewind(RewindArgs),
+
+    /// Compile a context handoff packet for another agent.
+    Handoff {
+        /// Target agent/format: markdown | claude | codex | kimi.
+        #[arg(long, default_value = "markdown")]
+        to: String,
+        /// Also copy the packet to the system clipboard.
+        #[arg(long)]
+        clipboard: bool,
+    },
+
+    /// Prune old shadow objects and gc the shadow store.
+    Gc {
+        /// Drop snapshots older than this many days.
+        #[arg(long)]
+        keep_days: Option<u64>,
+    },
+
+    /// Run a command (usually tests), capture output, and snapshot the result.
+    Run {
+        /// The command and its arguments, after `--`.
+        #[arg(last = true, required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        cmd: Vec<String>,
+    },
+}

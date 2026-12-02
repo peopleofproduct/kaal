@@ -59,6 +59,9 @@ impl Watcher {
 
         let mut watcher = notify::recommended_watcher(
             move |res: notify::Result<Event>| {
+                if std::env::var("KAAL_WATCH_DEBUG").is_ok() {
+                    eprintln!("[dbg] event: {:?}", res.as_ref().map(|e| &e.kind));
+                }
                 if let Ok(event) = res {
                     if matches!(
                         event.kind,
