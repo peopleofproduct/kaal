@@ -53,7 +53,7 @@ pub enum Command {
     /// Run a command (usually tests), capture output, and snapshot the result.
     Run {
         /// The command and its arguments, after `--`.
-        #[arg(last = true, required = true, trailing_var_arg = true, allow_hyphen_values = true)]
+        #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         cmd: Vec<String>,
     },
 }
