@@ -236,6 +236,7 @@ impl ShadowGit {
     /// List snapshots, newest first (like `git log`).
     pub fn list(&self, limit: usize) -> Result<Vec<Snapshot>> {
         // %x1e separates records; %H id, %aI author date.
+        let limit = limit.min(1_000_000);
         let raw = self.git_str(&[
             "log", "--format=%x1e%H%x1f%aI", "--max-count", &limit.to_string(),
             "refs/heads/kaal",
