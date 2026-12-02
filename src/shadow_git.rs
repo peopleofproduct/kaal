@@ -611,6 +611,42 @@ impl ShadowGit {
     }
 }
 
+/// RAII guard marker at `.git/kaal-shadow/.rewinding`.
+///
+/// Created before a rewind mutates the working tree and removed on Drop —
+/// including on panic or error — so a concurrent `kaal watch` can suppress
+/// filesystem events produced by the rewind itself (feedback-loop guard).
+pub struct RewindGuard {
+    path: PathBuf,
+}
+
+impl RewindGuard {
+    /// Create the marker. Errors if the shadow store isn't initialised.
+    pub fn new(shadow: &ShadowGit) -> Result<Self> {
+        let path = shadow.dir().join(".rewinding");
+        fs::write(&path, format!("{} {}\n", std::process::id(), now_unix()))?;
+        Ok(RewindGuard { path })
+    }
+}
+
+impl Drop for RewindGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+/// Whether a rewind is currently in progress (guard marker exists).
+pub fn rewinding_active(shadow_dir: &Path) -> bool {
+    shadow_dir.join(".rewinding").exists()
+}
+
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
 /// Full commit info used by gc rewriting.
 #[derive(Debug, Clone)]
 pub struct CommitInfo {

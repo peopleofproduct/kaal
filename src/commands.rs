@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::error::{KaalError, Result};
 use crate::handoff;
 use crate::meta::{epoch_to_iso8601, SnapshotMeta};
-use crate::shadow_git::{Repo, ShadowGit};
+use crate::shadow_git::{Repo, RewindGuard, ShadowGit};
 
 /// Discover the repo and open/create the shadow store.
 pub fn open() -> Result<(Repo, ShadowGit)> {
@@ -28,6 +28,12 @@ where
     let mut pre = SnapshotMeta::new("kaal", "recovery");
     pre.note = Some(format!("pre-{kind}: {note}"));
     let pre_id = shadow.snapshot(pre)?;
+
+    // Feedback-loop guard: while this marker exists, `kaal watch` suppresses
+    // flushes so the rewind's own file writes can't spawn a duplicate or
+    // torn "watch" snapshot attributed to the wrong agent. RAII Drop removes
+    // it on success, error, or panic.
+    let _guard = RewindGuard::new(shadow)?;
 
     f()?;
 

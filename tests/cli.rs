@@ -99,6 +99,59 @@ fn run_propagates_exit_code_and_logs_failure() {
     assert!(packet.contains("boom"));
 }
 
+/// Spawn `kaal watch` as a child process; returns the Child.
+fn spawn_watch(root: &Path) -> std::process::Child {
+    Command::new(env!("CARGO_BIN_EXE_kaal"))
+        .arg("watch")
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+fn commit_kinds(root: &Path) -> Vec<String> {
+    git(root, &["--git-dir=.git/kaal-shadow", "log", "--format=%B"])
+        .lines()
+        .filter_map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).ok()?;
+            v.get("kind").and_then(|k| k.as_str()).map(|s| s.to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn rewind_does_not_trigger_duplicate_watch_snapshot() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Two run snapshots so there is something to rewind to.
+    assert!(kaal(root, &["run", "--", "sh", "-c", "echo v1 > a.txt"]).status.success());
+    assert!(kaal(root, &["run", "--", "sh", "-c", "echo v2 > a.txt"]).status.success());
+
+    // Start the watcher, let it settle, then rewind while it runs.
+    let mut watch = spawn_watch(root);
+    std::thread::sleep(std::time::Duration::from_millis(800));
+
+    let o = kaal(root, &["rewind", "--steps", "1"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // Let the debounced watcher flush window pass, then stop it.
+    std::thread::sleep(std::time::Duration::from_millis(1200));
+    let _ = watch.kill();
+    let _ = watch.wait();
+
+    // Exactly 3 commits: run(v1), run(v2), rewind. The rewind's file writes
+    // must NOT have produced an extra kind="watch" snapshot.
+    let kinds = commit_kinds(root);
+    assert_eq!(kinds.len(), 3, "kinds: {kinds:?}");
+    assert!(kinds.contains(&"rewind".to_string()), "kinds: {kinds:?}");
+    assert!(
+        !kinds.contains(&"watch".to_string()),
+        "rewind leaked a watch-kind snapshot: {kinds:?}"
+    );
+}
+
 #[test]
 fn gc_runs_and_keeps_recent() {
     let tmp = init_repo();

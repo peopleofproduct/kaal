@@ -121,6 +121,13 @@ impl Watcher {
 
     /// Take a snapshot for the pending batch.
     fn flush(&self, shadow: &ShadowGit, root: &Path) -> Result<()> {
+        // Feedback-loop guard: while a rewind holds `.git/kaal-shadow/.rewinding`,
+        // postpone the flush. Pending paths are kept (not cleared) so genuine
+        // concurrent edits are still captured once the guard lifts — and the
+        // rewind's own post-snapshot makes a follow-up flush dedup to HEAD.
+        if crate::shadow_git::rewinding_active(shadow.dir()) {
+            return Ok(());
+        }
         let files: Vec<PathBuf> = std::mem::take(&mut *self.pending.lock().unwrap());
         if files.is_empty() {
             return Ok(());
@@ -164,4 +171,79 @@ fn read_test_status(shadow: &ShadowGit) -> Option<String> {
     let raw = std::fs::read_to_string(p).ok()?;
     let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
     v.get("test_status")?.as_str().map(|s| s.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::meta::SnapshotMeta;
+    use crate::shadow_git::{Repo, RewindGuard, ShadowGit};
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(root: &Path, args: &[&str]) {
+        let out = Command::new("git").args(args).current_dir(root).output().unwrap();
+        assert!(out.status.success(), "git {:?} failed", args);
+    }
+
+    fn fixture() -> (tempfile::TempDir, ShadowGit) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        git(root, &["init", "-b", "main"]);
+        git(root, &["config", "user.email", "t@t"]);
+        git(root, &["config", "user.name", "t"]);
+        fs::write(root.join("a.txt"), "hello\n").unwrap();
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", "init"]);
+        let repo = Repo::discover(root).unwrap();
+        let sh = ShadowGit::open_or_init(repo).unwrap();
+        sh.snapshot(SnapshotMeta::new("human", "watch")).unwrap();
+        (dir, sh)
+    }
+
+    /// Prove: while `.rewinding` exists, flush produces NO snapshot and keeps
+    /// pending paths; after the guard lifts, the flush snapshots normally.
+    #[test]
+    fn flush_suppressed_during_rewind_guard() {
+        let (tmp, sh) = fixture();
+        let root = tmp.path().to_path_buf();
+        let w = Watcher::new();
+
+        // Simulate pending fs events for a file the "rewind" will touch.
+        w.pending.lock().unwrap().push(root.join("a.txt"));
+        fs::write(root.join("a.txt"), "rewound\n").unwrap();
+
+        let before = sh.count().unwrap();
+
+        // Guard active -> flush must be a no-op and pending must be retained.
+        let guard = RewindGuard::new(&sh).unwrap();
+        w.flush(&sh, &root).unwrap();
+        assert_eq!(sh.count().unwrap(), before, "guard must suppress snapshot");
+        assert!(
+            !w.pending.lock().unwrap().is_empty(),
+            "pending paths must be retained during guard"
+        );
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "rewound\n");
+
+        // Guard lifted -> flush proceeds and snapshots the change.
+        drop(guard);
+        assert!(!crate::shadow_git::rewinding_active(sh.dir()));
+        w.flush(&sh, &root).unwrap();
+        assert_eq!(sh.count().unwrap(), before + 1, "post-guard flush must snapshot");
+    }
+
+    /// Prove: guard marker is removed on Drop (panic/error path safety is
+    /// covered by RAII — Drop runs regardless of how scope exits).
+    #[test]
+    fn rewind_guard_marker_lifecycle() {
+        let (_tmp, sh) = fixture();
+        {
+            let _g = RewindGuard::new(&sh).unwrap();
+            assert!(crate::shadow_git::rewinding_active(sh.dir()));
+            assert!(sh.dir().join(".rewinding").exists());
+        }
+        assert!(!crate::shadow_git::rewinding_active(sh.dir()));
+        assert!(!sh.dir().join(".rewinding").exists());
+    }
 }
