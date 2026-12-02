@@ -1,0 +1,164 @@
+# kaal Command Reference
+
+Every command, every flag, with examples you can copy and paste. Run `kaal --help` or `kaal <command> --help` any time for the built-in version of this.
+
+---
+
+## `kaal watch` — the recorder
+
+Starts watching your project and records a private snapshot every time files change.
+
+```sh
+kaal watch
+```
+
+**What it does:**
+
+- Watches your whole project folder recursively.
+- Waits for a ~250ms quiet period after the last change, then bundles everything into **one** snapshot (so saving a file 10 times quickly = 1 snapshot, not 10).
+- Respects `.gitignore` — including `.gitignore` files in subfolders like `frontend/.gitignore` — so `node_modules`, `target/`, build output, etc. never get recorded.
+- Tries to work out *which program* made the change (Claude, Codex, Cursor, Kimi, Aider, your editor, or just "human") and tags the snapshot with it.
+- If you ran `kaal run -- <tests>` recently and it failed, the snapshot gets a `fail` badge.
+
+**Good to know:**
+
+- It's meant to run in the background in a spare terminal while you work.
+- `Ctrl+C` stops it cleanly and saves a final snapshot — nothing is lost.
+- Snapshots live in `.git/kaal-shadow/` inside your repo's `.git` folder. They're invisible to `git status` and `git log`.
+
+---
+
+## `kaal` / `kaal ui` — the timeline
+
+Opens the interactive time machine.
+
+```sh
+kaal        # same as:
+kaal ui
+```
+
+**Layout:**
+
+- **Left pane — timeline.** Every snapshot, newest first. Each row shows the time, the attributed agent (color-coded), `+added -deleted` stats, and the snapshot kind.
+- **Right pane — diff.** The unified diff for the selected snapshot, with additions in green and deletions in red.
+
+**Keys:**
+
+| Key | Action |
+|---|---|
+| `j` / `k`, `↑` / `↓` | Scrub through time |
+| `f` | Filter by agent — type e.g. `claude` + Enter. `Esc` cancels. |
+| `r` | **Rewind** the working tree to the selected snapshot |
+| `h` | **Handoff** — build a context packet, copy to clipboard |
+| `q` / `Esc` | Quit |
+
+**About `r` (rewind):** before rewinding, `kaal` silently takes a "recovery" snapshot of the current state. So a rewind is itself undoable — scrub back or `kaal rewind --steps 1` to go forward again.
+
+---
+
+## `kaal rewind` — undo from the command line
+
+Three ways to rewind, pick one:
+
+### Go back N snapshots
+
+```sh
+kaal rewind --steps 3
+```
+
+Restores your files to how they were 3 snapshots ago.
+
+### Undo only one agent's work
+
+```sh
+kaal rewind --agent claude
+kaal rewind --agent codex
+```
+
+This is the killer feature. It only reverts files whose **latest** change was made by that agent. If a human (or another agent) touched the same file afterwards, that file is left alone — `kaal` never clobbers work it can't attribute to the target agent.
+
+### Go to an exact snapshot
+
+```sh
+kaal rewind --to a1b2c3d4
+```
+
+Use the short ID shown in `kaal ui`, or any prefix Git understands.
+
+**Output** tells you how many files were restored and the ID of the new post-rewind snapshot.
+
+---
+
+## `kaal handoff` — pass context to the next agent
+
+Builds a ready-to-paste context packet for another AI agent.
+
+```sh
+kaal handoff                    # prints markdown to stdout
+kaal handoff --to claude        # wrapped for Claude
+kaal handoff --to codex         # wrapped for Codex
+kaal handoff --to kimi          # wrapped for Kimi
+kaal handoff --clipboard        # copies to clipboard instead of printing
+```
+
+**What's inside the packet:**
+
+1. **Repo state** — current branch and a summary of changed files.
+2. **Active diff** — your uncommitted changes vs the last real commit (truncated to keep it token-efficient).
+3. **`PREVIOUSLY_FAILED_APPROACHES`** — this is the important part. It lists:
+   - diffs of things you (or an agent) tried and then **rewound** — so the next model doesn't retry the same dead end,
+   - output from **failing test runs** recorded via `kaal run` — including the error text.
+
+**Typical workflow:** Claude gets stuck → you rewind its bad attempt → `kaal handoff --to codex --clipboard` → paste into Codex → Codex sees exactly what was tried and why it failed.
+
+The packet is also saved to `.git/kaal-shadow/handoff-latest.md` every time.
+
+---
+
+## `kaal run -- <command>` — run tests with memory
+
+```sh
+kaal run -- cargo test
+kaal run -- npm test
+kaal run -- pytest
+kaal run -- make check
+```
+
+What it does:
+
+1. Runs your command and streams its output like normal.
+2. Passes through the exit code, so it works in scripts: `kaal run -- cargo test || echo "tests failed"`.
+3. Takes a snapshot tagged with a `pass`/`fail` badge.
+4. **If it fails**, the output tail is journaled into the handoff packet — so the next agent sees the actual error, not just "tests failed".
+
+This is optional but recommended — it's what feeds `PREVIOUSLY_FAILED_APPROACHES` with real failure output.
+
+---
+
+## `kaal gc` — clean up old snapshots
+
+```sh
+kaal gc                      # just repack/prune the shadow store
+kaal gc --keep-days 7        # also drop snapshots older than 7 days
+```
+
+Shadow snapshots share Git objects, so disk usage stays small — but if you've been running `kaal watch` for months, `gc` keeps things tidy. Old snapshots are squashed safely; recent ones are untouched.
+
+---
+
+## Exit codes & scripting
+
+| Situation | Result |
+|---|---|
+| `kaal run -- false` | exits `1` (the child's code) |
+| `kaal run -- sh -c 'exit 3'` | exits `3` |
+| Any other command error | prints `kaal: error: ...` to stderr, exits `1` |
+| Not inside a git repo | `kaal: error: not inside a git repository...` |
+
+---
+
+## Environment variables
+
+| Variable | Effect |
+|---|---|
+| `KAAL_WATCH_DEBUG=1` | `kaal watch` prints every raw filesystem event — useful when reporting watcher issues |

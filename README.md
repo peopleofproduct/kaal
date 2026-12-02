@@ -99,6 +99,15 @@ On every mutation batch, `kaal` scans live OS processes (`sysinfo`) and attribut
 - **No lockfiles on Ctrl+C**: `watch` flushes a final snapshot on SIGINT/SIGTERM; the private shadow index lock is cleared on startup if a previous process died mid-write.
 - **Ignored files stay ignored**: `.gitignore`, `.git/`, and `info/exclude` are respected — `node_modules`, `target/`, build output never enter the timeline.
 
+## Documentation
+
+New here? Start with **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** — install to first rewind in ~5 minutes.
+
+- **[docs/COMMANDS.md](docs/COMMANDS.md)** — every command and flag, with copy-paste examples
+- **[docs/USE-CASES.md](docs/USE-CASES.md)** — real scenarios: runaway agents, model switching, multi-agent repos, audits
+- **[docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md)** — the friendly technical tour (architecture, snapshot lifecycle, rewind protocol)
+- **[docs/FAQ.md](docs/FAQ.md)** — plain answers to the questions everyone asks
+
 ## Development
 
 ```sh
