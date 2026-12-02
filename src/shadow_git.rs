@@ -88,12 +88,18 @@ impl ShadowGit {
                 &["init", "--bare", "-b", "kaal", "."],
                 &[],
             )?;
-            // A bare-layout repo needs an explicit worktree for `add`/`status`.
-            git_config_set(&dir, "core.bare", "false")?;
-            git_config_set(&dir, "core.worktree", &repo.root.to_string_lossy())?;
+            // The store stays a TRUE bare repo: core.bare remains true and no
+            // core.worktree is ever persisted. The worktree is supplied
+            // per-command via GIT_WORK_TREE (the plumbing equivalent of
+            // `repo.set_workdir(root, false)` — in-memory only).
             git_config_set(&dir, "core.logAllRefUpdates", "true")?;
             git_config_set(&dir, "user.name", &author_name)?;
             git_config_set(&dir, "user.email", &author_email)?;
+        } else {
+            // Migrate stores created by earlier versions that wrote
+            // core.bare=false / core.worktree into the shadow config.
+            let _ = git_config_unset(&dir, "core.worktree");
+            git_config_set(&dir, "core.bare", "true")?;
         }
 
         // Make sure the shadow dir can never be tracked even in exotic setups
@@ -674,6 +680,26 @@ fn git_config_set(dir: &Path, key: &str, value: &str) -> Result<()> {
     if !out.status.success() {
         return Err(KaalError::Git {
             cmd: format!("git config {key}"),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn git_config_unset(dir: &Path, key: &str) -> Result<()> {
+    let out = Command::new("git")
+        .args([
+            "config",
+            "--file",
+            &dir.join("config").to_string_lossy(),
+            "--unset",
+            key,
+        ])
+        .output()?;
+    // Exit 5 = key not present: fine.
+    if !out.status.success() && out.status.code() != Some(5) {
+        return Err(KaalError::Git {
+            cmd: format!("git config --unset {key}"),
             stderr: String::from_utf8_lossy(&out.stderr).to_string(),
         });
     }
