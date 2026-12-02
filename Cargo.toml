@@ -1,0 +1,39 @@
+[package]
+name = "kaal"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-config Shadow-Git Time Machine and Cross-Agent Context Handoff engine for AI coding agents"
+license = "Apache-2.0"
+repository = "https://github.com/peopleofproduct/kaal"
+readme = "README.md"
+
+[[bin]]
+name = "kaal"
+path = "src/main.rs"
+
+[lib]
+name = "kaal"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+clap = { version = "4.5", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+notify = "8"
+ignore = "0.4"
+sysinfo = "0.33"
+ratatui = "0.29"
+crossterm = "0.28"
+similar = "2"
+arboard = "3.4"
+ctrlc = "3.4"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
