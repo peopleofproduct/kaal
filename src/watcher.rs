@@ -1,11 +1,13 @@
 //! Filesystem watcher: debounced mutation batches -> shadow snapshots.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ignore::Match;
 use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
 
 use crate::attribution::detect_agent;
@@ -49,8 +51,8 @@ impl Watcher {
         let root = shadow.repo_root().to_path_buf();
         let shadow_dir = shadow.dir().to_path_buf();
 
-        // Gitignore matcher rooted at the worktree.
-        let gi = std::sync::Arc::new(build_gitignore(&root));
+        // Gitignore matcher: root + all nested .gitignore files.
+        let gi = std::sync::Arc::new(IgnoreMatcher::new(&root));
 
         let pending_for_cb = self.pending.clone();
         let last_event_for_cb = self.last_event.clone();
@@ -77,7 +79,7 @@ impl Watcher {
                             if p.components().any(|c| c.as_os_str() == ".git") {
                                 continue;
                             }
-                            if gi_for_cb.matched(&p, p.is_dir()).is_ignore() {
+                            if gi_for_cb.is_ignored(&p, p.is_dir()) {
                                 continue;
                             }
                             paths.push(p);
@@ -142,22 +144,129 @@ impl Watcher {
     }
 }
 
-fn build_gitignore(root: &Path) -> Gitignore {
-    let mut b = GitignoreBuilder::new(root);
-    let _ = b.add(root.join(".gitignore"));
-    // Also honour the repo's info/exclude.
-    if let Ok(gitdir) = std::process::Command::new("git")
-        .args(["rev-parse", "--absolute-git-dir"])
-        .current_dir(root)
-        .output()
-    {
-        if gitdir.status.success() {
-            let p = PathBuf::from(String::from_utf8_lossy(&gitdir.stdout).trim())
-                .join("info/exclude");
-            let _ = b.add(p);
+/// Gitignore-aware path filter that respects NESTED `.gitignore` files
+/// (e.g. `frontend/.gitignore`, `packages/*/.gitignore`) in addition to the
+/// root one.
+///
+/// Git precedence, highest to lowest: deeper `.gitignore` > shallower
+/// `.gitignore` > `$GIT_DIR/info/exclude` > `core.excludesFile`. A path is
+/// ignored if it matches, or if any ancestor directory is ignored.
+pub struct IgnoreMatcher {
+    root: PathBuf,
+    /// dir -> that dir's `.gitignore` matcher (None = no `.gitignore` there).
+    gitignores: Mutex<HashMap<PathBuf, Option<Gitignore>>>,
+    /// Memoised "is this directory ignored" answers.
+    dir_cache: Mutex<HashMap<PathBuf, bool>>,
+    /// Lowest-precedence matcher: info/exclude + core.excludesFile.
+    exclude: Gitignore,
+}
+
+impl IgnoreMatcher {
+    pub fn new(root: &Path) -> Self {
+        let mut b = GitignoreBuilder::new(root);
+        // $GIT_DIR/info/exclude
+        if let Ok(out) = std::process::Command::new("git")
+            .args(["rev-parse", "--absolute-git-dir"])
+            .current_dir(root)
+            .output()
+        {
+            if out.status.success() {
+                let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
+                    .join("info/exclude");
+                let _ = b.add(p);
+            }
+        }
+        // core.excludesFile (global excludes), with ~ expansion.
+        if let Ok(out) = std::process::Command::new("git")
+            .args(["config", "--get", "core.excludesFile"])
+            .current_dir(root)
+            .output()
+        {
+            if out.status.success() {
+                let raw = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                let expanded = if let Some(rest) = raw.strip_prefix("~/") {
+                    std::env::var("HOME").map(|h| format!("{h}/{rest}")).unwrap_or(raw)
+                } else {
+                    raw
+                };
+                let _ = b.add(expanded);
+            }
+        }
+        IgnoreMatcher {
+            root: root.to_path_buf(),
+            gitignores: Mutex::new(HashMap::new()),
+            dir_cache: Mutex::new(HashMap::new()),
+            exclude: b.build().unwrap_or_else(|_| Gitignore::empty()),
         }
     }
-    b.build().unwrap_or_else(|_| Gitignore::empty())
+
+    /// Whether `path` (file or dir) is ignored. `is_dir` should reflect the
+    /// path itself; ancestor directories are always tested as dirs.
+    pub fn is_ignored(&self, path: &Path, is_dir: bool) -> bool {
+        if let Some(parent) = path.parent() {
+            if parent.starts_with(&self.root) && self.dir_ignored(parent) {
+                return true;
+            }
+        }
+        self.match_path(path, is_dir)
+    }
+
+    /// Whether directory `dir` is ignored (memoised).
+    fn dir_ignored(&self, dir: &Path) -> bool {
+        if let Some(v) = self.dir_cache.lock().unwrap().get(dir) {
+            return *v;
+        }
+        let v = if let Some(parent) = dir.parent() {
+            parent.starts_with(&self.root) && self.dir_ignored(parent)
+        } else {
+            false
+        } || self.match_path(dir, true);
+        self.dir_cache.lock().unwrap().insert(dir.to_path_buf(), v);
+        v
+    }
+
+    /// Match `path` against the .gitignore chain (deepest dir first) and then
+    /// the low-precedence exclude matcher.
+    fn match_path(&self, path: &Path, is_dir: bool) -> bool {
+        // Ancestor dirs that can carry a .gitignore: parent(path) ..= root,
+        // deepest first.
+        let mut dirs = Vec::new();
+        let mut d = path.parent();
+        while let Some(dir) = d {
+            if !dir.starts_with(&self.root) {
+                break;
+            }
+            dirs.push(dir.to_path_buf());
+            if dir == self.root {
+                break;
+            }
+            d = dir.parent();
+        }
+
+        let mut cache = self.gitignores.lock().unwrap();
+        for dir in &dirs {
+            let gi = cache.entry(dir.clone()).or_insert_with(|| {
+                let f = dir.join(".gitignore");
+                if f.is_file() {
+                    let mut b = GitignoreBuilder::new(dir);
+                    b.add(f);
+                    b.build().ok()
+                } else {
+                    None
+                }
+            });
+            if let Some(gi) = gi.as_ref() {
+                match gi.matched(path, is_dir) {
+                    Match::Ignore(_) => return true,
+                    Match::Whitelist(_) => return false,
+                    Match::None => {}
+                }
+            }
+        }
+        drop(cache);
+
+        self.exclude.matched(path, is_dir).is_ignore()
+    }
 }
 
 /// Read `.git/kaal-shadow/last-run.json` test_status if fresh (<10 min).
@@ -231,6 +340,37 @@ mod tests {
         assert!(!crate::shadow_git::rewinding_active(sh.dir()));
         w.flush(&sh, &root).unwrap();
         assert_eq!(sh.count().unwrap(), before + 1, "post-guard flush must snapshot");
+    }
+
+    /// Nested .gitignore files must be respected with git precedence:
+    /// deeper files win, `!` re-includes, ancestor-dir ignores cascade.
+    #[test]
+    fn nested_gitignores_respected() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("frontend/dist")).unwrap();
+        fs::create_dir_all(root.join("packages/api/node_modules")).unwrap();
+        fs::write(root.join(".gitignore"), "*.log\nroot-only.txt\n").unwrap();
+        // `dist/*` (not `dist/`) so the dir itself stays includable — matching
+        // real git semantics where `!` cannot resurrect files under an
+        // excluded directory.
+        fs::write(root.join("frontend/.gitignore"), "dist/*\n!dist/keep.js\n").unwrap();
+        fs::write(root.join("packages/api/.gitignore"), "node_modules/\n").unwrap();
+
+        let m = IgnoreMatcher::new(root);
+
+        // Root gitignore applies everywhere.
+        assert!(m.is_ignored(&root.join("deep/nested/x.log"), false));
+        assert!(m.is_ignored(&root.join("root-only.txt"), false));
+        // Nested gitignore: dir pattern ignores whole subtree.
+        assert!(m.is_ignored(&root.join("frontend/dist/bundle.js"), false));
+        // ...but `!` re-include in the same deeper file wins.
+        assert!(!m.is_ignored(&root.join("frontend/dist/keep.js"), false));
+        // Sibling package gitignore does NOT leak to other dirs.
+        assert!(!m.is_ignored(&root.join("frontend/node_modules/x.js"), false));
+        assert!(m.is_ignored(&root.join("packages/api/node_modules/dep/index.js"), false));
+        // Normal files unaffected.
+        assert!(!m.is_ignored(&root.join("frontend/src/app.ts"), false));
     }
 
     /// Prove: guard marker is removed on Drop (panic/error path safety is

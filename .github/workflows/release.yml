@@ -51,6 +51,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y musl-tools
 
+      - name: Test
+        run: cargo test --locked
+
       - name: Build
         run: cargo build --release --locked --target ${{ matrix.target }}
 
@@ -60,9 +63,6 @@ jobs:
           mkdir -p dist
           BIN="target/${{ matrix.target }}/release/${{ matrix.bin || 'kaal' }}"
           cp "$BIN" "dist/${{ matrix.artifact }}${{ matrix.bin && '.exe' || '' }}"
-          cd dist
-          FILES=$(ls | grep -v checksums.txt)
-          sha256sum $FILES > checksums.txt 2>/dev/null || shasum -a 256 $FILES > checksums.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -77,6 +77,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Checksums
+        run: |
+          cd artifacts
+          sha256sum * > checksums.txt
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
