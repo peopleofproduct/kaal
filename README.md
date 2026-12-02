@@ -1,0 +1,104 @@
+# kaal
+
+**Stop babysitting 4 AI agents that break your repo.**
+
+`kaal` is a zero-config **Shadow-Git Time Machine** and **Cross-Agent Context Handoff** engine for developers running AI coding agents — Claude Code, Codex CLI, Cursor, Kimi Code, Aider, and friends — on the same repository.
+
+Native IDE checkpoints only track a single session, pollute your real `git log`, or lose context the moment you switch models mid-task. `kaal` gives you a private, isolated timeline of *everything* that happens in your working tree — attributed to the process that did it — and compiles lossless handoff packets so the next agent never repeats a failed approach.
+
+```
+$ git status            # your repo: completely untouched, always
+$ git log               # your history: completely untouched, always
+```
+
+---
+
+## How it works
+
+`kaal` never touches `.git/index`, `.git/HEAD`, or your real history. Instead it maintains an isolated bare Git object store at `.git/kaal-shadow/` and drives it with `GIT_DIR` / `GIT_INDEX_FILE` / `GIT_WORK_TREE` plumbing. Every mutation batch becomes an atomic shadow commit whose message is a JSON metadata record: timestamp, attributed agent, changed paths, and `+/-` line stats.
+
+```
+ your repo                          .git/kaal-shadow/  (isolated)
+┌──────────────────────┐           ┌─────────────────────────────┐
+│  working tree        │           │  bare git object store      │
+│  ┌────────────────┐  │  notify   │  ┌───────────────────────┐  │
+│  │ claude edits   │──┼──────────▶│  │ commit: agent=claude  │  │
+│  │ codex edits    │  │ debounce  │  │   files=[a.rs,b.rs]    │  │
+│  │ human edits    │  │  250ms    │  │   +42 -18             │  │
+│  └────────────────┘  │           │  ├───────────────────────┤  │
+│         │            │           │  │ commit: agent=human   │  │
+│         ▼            │           │  │   files=[c.rs]        │  │
+│   attribution:       │           │  └───────────────────────┘  │
+│   sysinfo scan →     │           │  index: private, never       │
+│   "claude"/"codex"/  │           │  touches real .git/index     │
+│   "human"            │           └─────────────────────────────┘
+└──────────────────────┘
+```
+
+Because every shadow commit stores the *full* working tree, any snapshot is self-contained: rewinding is just "write these blobs back", and diffs between any two snapshots are always meaningful.
+
+---
+
+## Install
+
+```sh
+cargo install kaal
+```
+
+Or build from source:
+
+```sh
+git clone https://github.com/peopleofproduct/kaal
+cd kaal && cargo build --release
+```
+
+## Quickstart
+
+```sh
+cd your-repo
+
+kaal watch                 # background timeline recorder (Ctrl+C to stop)
+kaal                       # or: interactive TUI timeline scrubber
+kaal rewind --steps 3      # go back 3 snapshots
+kaal rewind --agent claude # undo ONLY claude's mutations
+kaal handoff --clipboard   # packet for the next agent, on your clipboard
+kaal run -- cargo test     # run tests; failures feed the handoff packet
+kaal gc --keep-days 7      # prune old shadow objects
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `kaal watch` | Watches the working tree (debounced ~250ms, respects `.gitignore` + `.git/`). Every batch becomes a shadow commit tagged with the attributed agent/process. |
+| `kaal ui` / `kaal` | Interactive ratatui timeline: left pane = snapshots color-coded by agent with `+a -d` stats; right pane = unified diff. Keys: `j/k` scrub, `f` filter by agent, `r` rewind (reversible — a recovery snapshot is taken first), `h` handoff, `q` quit. |
+| `kaal rewind --steps N` | Restore the working tree to N snapshots ago. |
+| `kaal rewind --agent NAME` | Selectively undo only mutations attributed to `NAME`. Files whose *latest* change came from a human or another agent are never touched. |
+| `kaal rewind --to ID` | Restore to an exact snapshot id. |
+| `kaal handoff [--to FMT] [--clipboard]` | Compiles a token-efficient context packet: branch + changed-file summary, active diff vs `HEAD`, and **`PREVIOUSLY_FAILED_APPROACHES`** — diffs of rewound agent attempts plus captured failing test output — so the next model doesn't repeat them. `--to claude|codex|kimi|markdown`. |
+| `kaal run -- <cmd>` | Runs a command (e.g. tests), streams output, snapshots the result with a pass/fail badge, and journals failures into the handoff packet. Exit code is propagated. |
+| `kaal gc [--keep-days N]` | Squashes shadow history older than N days into self-contained snapshots and runs `git gc` inside `.git/kaal-shadow`. |
+
+## Attribution
+
+On every mutation batch, `kaal` scans live OS processes (`sysinfo`) and attributes the batch to the most likely author: known agents (`claude`, `codex`, `cursor`, `kimi`, `aider`, `gemini`, `copilot`, `cline`, `opencode`, …) score higher when their command line references the repo; otherwise you get `human` (or a generic runtime like `node`/`python`). Attribution is a heuristic — it tells you *which runaway agent* to rewind, not a forensic proof.
+
+## Safety guarantees
+
+- **Zero pollution**: the real `.git/index`, `HEAD`, refs, and history are never opened for writing. Verified by tests: 50 shadow commits leave `git status` and `git log` byte-identical.
+- **Reversible rewinds**: every rewind first records a recovery snapshot, so rewinding is itself undoable (`kaal rewind --steps 1` again, or pick any point in the TUI).
+- **No lockfiles on Ctrl+C**: `watch` flushes a final snapshot on SIGINT/SIGTERM; the private shadow index lock is cleared on startup if a previous process died mid-write.
+- **Ignored files stay ignored**: `.gitignore`, `.git/`, and `info/exclude` are respected — `node_modules`, `target/`, build output never enter the timeline.
+
+## Development
+
+```sh
+cargo test          # 12 tests: shadow isolation, selective rewind, handoff packets, CLI e2e
+cargo build --release
+```
+
+Layout: `src/shadow_git.rs` (isolated object store), `src/watcher.rs` (notify + debounce), `src/attribution.rs` (process scan), `src/handoff.rs` (packet compiler + journal), `src/commands.rs` (CLI ops), `src/tui.rs` (ratatui UI).
+
+## License
+
+Apache-2.0 — see [LICENSE](LICENSE).

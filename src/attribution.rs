@@ -7,7 +7,7 @@ use sysinfo::{ProcessesToUpdate, System};
 
 /// Known AI coding agents, ordered roughly by specificity.
 const AGENTS: &[&str] = &[
-    "claude", "codex", "cursor", "kimi", "aider", "devin", "gemini",
+    "claude", "codex", "cursor", "kimi", "aider", "gemini",
     "copilot", "cline", "roo-code", "opencode", "amp", "goose", "crush",
 ];
 
