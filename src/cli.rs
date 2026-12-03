@@ -25,7 +25,13 @@ pub struct RewindArgs {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     /// Watch the working tree and create shadow snapshots on every change.
-    Watch,
+    Watch {
+        /// Shell command run before each snapshot (e.g. --test-cmd "cargo test").
+        /// Snapshots are badged pass/fail and failures are journaled into
+        /// handoff packets — catches silent breakage while agents work.
+        #[arg(long)]
+        test_cmd: Option<String>,
+    },
 
     /// Interactive timeline scrubber (also the default when run with no args).
     Ui,

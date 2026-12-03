@@ -20,6 +20,19 @@ kaal watch
 - Tries to work out *which program* made the change (Claude, Codex, Cursor, Kimi, Aider, your editor, or just "human") and tags the snapshot with it.
 - If you ran `kaal run -- <tests>` recently and it failed, the snapshot gets a `fail` badge.
 
+**Auto-testing while you watch** — `kaal watch --test-cmd "<shell command>"` runs your test command *before every snapshot*:
+
+```sh
+kaal watch --test-cmd "cargo test"
+kaal watch --test-cmd "npm test"
+kaal watch --test-cmd "pytest -x"
+kaal watch --test-cmd "dbt build"        # data teams: catch silent model drift
+```
+
+Each snapshot is badged `pass`/`fail`, `last-run.json` is updated (so the TUI badge works too), and **every failure is journaled into the handoff packet** — so if an agent breaks the build at 2am and you hand off in the morning, the next agent sees exactly what failed and why. On failure, the last ~8 lines of output print to the terminal so you notice immediately.
+
+Trade-off: the command runs on *every* debounced change batch, so pick something reasonably fast. It's the answer to "the agent said it was done but tests were silently broken".
+
 **Good to know:**
 
 - It's meant to run in the background in a spare terminal while you work.

@@ -67,6 +67,7 @@ cargo install kaal
 cd your-repo
 
 kaal watch                 # background timeline recorder (Ctrl+C to stop)
+kaal watch --test-cmd "npm test"   # + auto test badge & failure journal
 kaal                       # or: interactive TUI timeline scrubber
 kaal rewind --steps 3      # go back 3 snapshots
 kaal rewind --agent claude # undo ONLY claude's mutations
@@ -80,7 +81,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 
 | Command | What it does |
 |---|---|
-| `kaal watch` | Watches the working tree (debounced ~250ms, respects `.gitignore` + `.git/`). Every batch becomes a shadow commit tagged with the attributed agent/process. |
+| `kaal watch [--test-cmd CMD]` | Watches the working tree (debounced ~250ms, respects `.gitignore` + nested `.gitignore` files). Every batch becomes a shadow commit tagged with the attributed agent/process. With `--test-cmd`, the command runs before each snapshot: the snapshot is badged pass/fail, `last-run.json` is updated, and failures are journaled into handoff packets — catching silent breakage while agents work. |
 | `kaal ui` / `kaal` | Interactive ratatui timeline: left pane = snapshots color-coded by agent with `+a -d` stats; right pane = unified diff. Keys: `j/k` scrub, `f` filter by agent, `r` rewind (reversible — a recovery snapshot is taken first), `h` handoff, `q` quit. |
 | `kaal rewind --steps N` | Restore the working tree to N snapshots ago. |
 | `kaal rewind --agent NAME` | Selectively undo only mutations attributed to `NAME`. Files whose *latest* change came from a human or another agent are never touched. |

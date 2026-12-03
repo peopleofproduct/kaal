@@ -183,6 +183,38 @@ fn blame_shows_per_file_agent_timeline() {
 }
 
 #[test]
+fn watch_test_cmd_badges_failures() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Watcher that always fails its test command.
+    let mut watch = Command::new(env!("CARGO_BIN_EXE_kaal"))
+        .args(["watch", "--test-cmd", "echo broke >&2; exit 1"])
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(800));
+
+    fs::write(root.join("a.txt"), "agent broke this\n").unwrap();
+    // debounce (250ms) + test run + snapshot — generous margin.
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+    let _ = watch.kill();
+    let _ = watch.wait();
+
+    // Snapshot exists with a fail badge.
+    let log = git(root, &["--git-dir=.git/kaal-shadow", "log", "--format=%B"]);
+    assert!(log.contains("\"test_status\":\"fail\""), "log: {log}");
+
+    // Failure was journaled -> handoff packet carries it.
+    let o = kaal(root, &["handoff"]);
+    assert!(o.status.success());
+    let packet = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(packet.contains("broke"), "{packet}");
+}
+
+#[test]
 fn gc_runs_and_keeps_recent() {
     let tmp = init_repo();
     let root = tmp.path();

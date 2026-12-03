@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -9,10 +10,12 @@ use std::time::{Duration, Instant};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::Match;
 use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
+use serde_json::json;
 
 use crate::attribution::detect_agent;
 use crate::error::Result;
-use crate::meta::SnapshotMeta;
+use crate::handoff;
+use crate::meta::{epoch_to_iso8601, SnapshotMeta};
 use crate::shadow_git::ShadowGit;
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -31,6 +34,8 @@ pub struct Watcher {
     /// Debounce state shared between notify thread and flusher thread.
     pending: Arc<Mutex<Vec<PathBuf>>>,
     last_event: Arc<Mutex<Instant>>,
+    /// Optional command run before each snapshot (`watch --test-cmd`).
+    test_cmd: Option<String>,
 }
 
 impl Watcher {
@@ -38,7 +43,16 @@ impl Watcher {
         Watcher {
             pending: Arc::new(Mutex::new(Vec::new())),
             last_event: Arc::new(Mutex::new(Instant::now())),
+            test_cmd: None,
         }
+    }
+
+    /// Enable `--test-cmd`: run this shell command before each snapshot and
+    /// badge the snapshot pass/fail. Failures are journaled into handoff
+    /// packets — this is what catches *silent* breakage while agents work.
+    pub fn with_test_cmd(mut self, cmd: impl Into<String>) -> Self {
+        self.test_cmd = Some(cmd.into());
+        self
     }
 
     /// Run the watch loop. Blocks until `shutdown` is set (Ctrl+C) — on
@@ -136,12 +150,92 @@ impl Watcher {
         }
         let agent = detect_agent(root);
         let mut meta = SnapshotMeta::new(agent, "watch");
-        meta.test_status = read_test_status(shadow);
+        if let Some(cmd) = &self.test_cmd {
+            // Run BEFORE the snapshot so the badge lands on the commit that
+            // captured this state, and any test side-effects are recorded too.
+            let (code, output) = run_shell(root, cmd);
+            let pass = code == 0;
+            meta.test_status = Some(if pass { "pass" } else { "fail" }.into());
+            record_run_result(shadow, cmd, code, &output);
+            if !pass {
+                eprintln!("[kaal] tests FAILED ({cmd}) — tail:");
+                for line in output.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
+                    eprintln!("       {line}");
+                }
+                let _ = handoff::log_event(
+                    shadow,
+                    "run",
+                    json!({
+                        "cmd": cmd,
+                        "exit_code": code,
+                        "output": tail_lines(&output, 120),
+                        "source": "watch --test-cmd",
+                    }),
+                );
+            } else {
+                eprintln!("[kaal] tests pass ({cmd})");
+            }
+        } else {
+            meta.test_status = read_test_status(shadow);
+        }
         let id = shadow.snapshot(meta)?;
         let short = &id[..id.len().min(8)];
         eprintln!("[kaal] snapshot {short} ({files_len} paths)", files_len = files.len());
         Ok(())
     }
+}
+
+/// Run a shell command, returning (exit code, combined output). A spawn
+/// failure reports -1.
+fn run_shell(root: &Path, cmd: &str) -> (i32, String) {
+    match Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .current_dir(root)
+        .output()
+    {
+        Ok(out) => {
+            let combined = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            (out.status.code().unwrap_or(-1), combined)
+        }
+        Err(e) => (-1, format!("failed to spawn: {e}")),
+    }
+}
+
+/// Write `.git/kaal-shadow/last-run.json` — same shape as `kaal run` so the
+/// TUI badge and handoff packet pick it up.
+fn record_run_result(shadow: &ShadowGit, cmd: &str, code: i32, output: &str) {
+    let last_run = json!({
+        "cmd": cmd,
+        "exit_code": code,
+        "ts": epoch_to_iso8601(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0)
+        ),
+        "test_status": if code == 0 { "pass" } else { "fail" },
+        "output_tail": tail_lines(output, 200),
+    });
+    if let Ok(s) = serde_json::to_string_pretty(&last_run) {
+        let p = shadow.last_run_file();
+        if let Some(par) = p.parent() {
+            let _ = std::fs::create_dir_all(par);
+        }
+        let _ = std::fs::write(p, s);
+    }
+}
+
+fn tail_lines(s: &str, max_lines: usize) -> String {
+    let lines: Vec<&str> = s.lines().collect();
+    if lines.len() <= max_lines {
+        return s.to_string();
+    }
+    lines[lines.len() - max_lines..].join("\n")
 }
 
 /// Gitignore-aware path filter that respects NESTED `.gitignore` files
@@ -340,6 +434,58 @@ mod tests {
         assert!(!crate::shadow_git::rewinding_active(sh.dir()));
         w.flush(&sh, &root).unwrap();
         assert_eq!(sh.count().unwrap(), before + 1, "post-guard flush must snapshot");
+    }
+
+    /// `watch --test-cmd`: a failing command badged "fail" on the snapshot,
+    /// recorded in last-run.json, and journaled for handoff packets.
+    #[test]
+    fn test_cmd_badges_snapshot_and_journals_failure() {
+        let (tmp, sh) = fixture();
+        let root = tmp.path().to_path_buf();
+        let w = Watcher::new().with_test_cmd("echo boom >&2; exit 3");
+
+        w.pending.lock().unwrap().push(root.join("a.txt"));
+        fs::write(root.join("a.txt"), "changed\n").unwrap();
+
+        let before = sh.count().unwrap();
+        w.flush(&sh, &root).unwrap();
+        assert_eq!(sh.count().unwrap(), before + 1);
+
+        // Snapshot carries the fail badge.
+        let snaps = sh.list(1).unwrap();
+        assert_eq!(snaps[0].meta.test_status.as_deref(), Some("fail"));
+
+        // last-run.json mirrors `kaal run` output shape.
+        let raw = fs::read_to_string(sh.last_run_file()).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(v["test_status"], "fail");
+        assert_eq!(v["exit_code"], 3);
+        assert!(v["output_tail"].as_str().unwrap().contains("boom"));
+
+        // Failure journaled for handoff.
+        let log = fs::read_to_string(sh.dir().join("handoff-log.jsonl")).unwrap();
+        assert!(log.contains("watch --test-cmd"));
+        assert!(log.contains("boom"));
+    }
+
+    /// A passing --test-cmd badges "pass" and writes no journal entry.
+    #[test]
+    fn test_cmd_pass_badges_snapshot() {
+        let (tmp, sh) = fixture();
+        let root = tmp.path().to_path_buf();
+        let w = Watcher::new().with_test_cmd("true");
+
+        w.pending.lock().unwrap().push(root.join("a.txt"));
+        fs::write(root.join("a.txt"), "changed\n").unwrap();
+
+        let before = sh.count().unwrap();
+        w.flush(&sh, &root).unwrap();
+        assert_eq!(sh.count().unwrap(), before + 1);
+        assert_eq!(
+            sh.list(1).unwrap()[0].meta.test_status.as_deref(),
+            Some("pass")
+        );
+        assert!(!sh.dir().join("handoff-log.jsonl").exists());
     }
 
     /// Nested .gitignore files must be respected with git precedence:
