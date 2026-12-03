@@ -232,6 +232,74 @@ pub fn run_cmd(cmd: &[String]) -> Result<i32> {
     Ok(code)
 }
 
+/// `kaal blame <file>`: show which agent touched a file in each snapshot.
+pub fn blame_cmd(file: &str) -> Result<()> {
+    let (repo, shadow) = open()?;
+    let rel = repo_rel_path(&repo.root, file);
+    let entries = shadow.blame_file(&rel)?;
+    if entries.is_empty() {
+        println!("no shadow history for {rel}");
+        return Ok(());
+    }
+    println!("blame for {rel} — {} snapshot(s) touched it", entries.len());
+    println!("{:<20}  {:<10} {:<8} {:>7} {:>7}  {}", "timestamp", "agent", "kind", "+", "-", "commit");
+    for e in &entries {
+        println!(
+            "{:<20}  {:<10} {:<8} {:>+7} {:>+7}  {}",
+            e.ts,
+            e.agent,
+            e.kind,
+            e.added,
+            -(e.deleted as i64),
+            &e.commit[..8.min(e.commit.len())]
+        );
+    }
+    let last = entries.last().unwrap();
+    println!(
+        "\nlast touched by {} ({}) at {}",
+        last.agent, last.kind, last.ts
+    );
+    Ok(())
+}
+
+/// Normalize a user-supplied path to a repo-relative path with forward slashes.
+/// Absolute paths under the repo root are relativized; `..` escaping the root
+/// is rejected.
+fn repo_rel_path(root: &std::path::Path, p: &str) -> String {
+    use std::path::{Component, Path, PathBuf};
+    // Canonicalize so symlinked roots (e.g. /var -> /private/var on macOS)
+    // don't break the prefix check.
+    let canon_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut buf = PathBuf::new();
+    let joined = if Path::new(p).is_absolute() {
+        let path = Path::new(p);
+        std::fs::canonicalize(path).unwrap_or_else(|_| {
+            // File may not exist (e.g. blame on a deleted file): canonicalize
+            // the parent dir and re-attach the file name.
+            match (path.parent().and_then(|d| std::fs::canonicalize(d).ok()), path.file_name()) {
+                (Some(d), Some(f)) => d.join(f),
+                _ => path.to_path_buf(),
+            }
+        })
+    } else {
+        canon_root.join(p)
+    };
+    for c in joined.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                buf.pop();
+            }
+            other => buf.push(other.as_os_str()),
+        }
+    }
+    let rel = buf.strip_prefix(&canon_root).unwrap_or(&buf);
+    rel.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// `kaal handoff` entry point.
 pub fn handoff_cmd(to: &str, clipboard: bool) -> Result<()> {
     let (repo, shadow) = open()?;

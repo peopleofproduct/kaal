@@ -135,6 +135,31 @@ This is optional but recommended — it's what feeds `PREVIOUSLY_FAILED_APPROACH
 
 ---
 
+## `kaal blame <file>` — who touched this file?
+
+```sh
+kaal blame src/auth.ts
+kaal blame ./README.md
+kaal blame /absolute/path/inside/repo/file.txt   # works too
+```
+
+Shows the per-file agent timeline — every shadow snapshot that touched the file, oldest first:
+
+```
+blame for src/auth.ts — 4 snapshot(s) touched it
+timestamp             agent      kind           +       -  commit
+2026-12-03T07:11:21Z  claude     run           +12     -3  1bd20cad
+2026-12-03T08:02:44Z  human      watch          +2     -0  44aa9910
+
+last touched by human (watch) at 2026-12-03T08:02:44Z
+```
+
+This is "blame for agents": instead of `git blame` (which needs commits), it reads the shadow timeline — so it works on uncommitted work and answers "which agent should I ask about this change?" or "is it safe to keep this file's current state?".
+
+Works on deleted files too — blame reads snapshot history, not the working tree.
+
+---
+
 ## `kaal gc` — clean up old snapshots
 
 ```sh

@@ -20,6 +20,7 @@ fn main() {
         }
         Some(Command::Rewind(args)) => commands::rewind(&args),
         Some(Command::Handoff { to, clipboard }) => commands::handoff_cmd(&to, clipboard),
+        Some(Command::Blame { file }) => commands::blame_cmd(&file),
         Some(Command::Gc { keep_days }) => commands::gc_cmd(keep_days),
         Some(Command::Run { cmd }) => commands::run_cmd(&cmd).map(|code| {
             if code != 0 {

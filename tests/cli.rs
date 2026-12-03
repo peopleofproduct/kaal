@@ -153,6 +153,36 @@ fn rewind_does_not_trigger_duplicate_watch_snapshot() {
 }
 
 #[test]
+fn blame_shows_per_file_agent_timeline() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    assert!(kaal(root, &["run", "--", "sh", "-c", "echo v1 > a.txt"]).status.success());
+    fs::write(root.join("b.txt"), "other\n").unwrap();
+    assert!(kaal(root, &["run", "--", "sh", "-c", "echo v2 > a.txt"]).status.success());
+
+    let o = kaal(root, &["blame", "a.txt"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(out.contains("blame for a.txt"), "{out}");
+    assert!(out.contains("last touched by"), "{out}");
+    // Two run snapshots touched a.txt; the "last touched" line must not count.
+    let rows = out.lines().filter(|l| l.contains(" run ")).count();
+    assert_eq!(rows, 2, "{out}");
+
+    // A file never snapshotted reports cleanly.
+    let o = kaal(root, &["blame", "nope.txt"]);
+    assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("no shadow history"));
+
+    // Absolute path under the repo root resolves too.
+    let abs = root.join("a.txt").to_string_lossy().to_string();
+    let o = kaal(root, &["blame", &abs]);
+    assert!(o.status.success());
+    assert!(String::from_utf8_lossy(&o.stdout).contains("blame for a.txt"));
+}
+
+#[test]
 fn gc_runs_and_keeps_recent() {
     let tmp = init_repo();
     let root = tmp.path();

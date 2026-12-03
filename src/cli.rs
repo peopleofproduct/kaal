@@ -43,6 +43,13 @@ pub enum Command {
         clipboard: bool,
     },
 
+    /// Per-file agent timeline ("blame for agents"): which snapshots touched
+    /// a file, by whom, with line deltas.
+    Blame {
+        /// Repo-relative path (absolute paths under the repo root also work).
+        file: String,
+    },
+
     /// Prune old shadow objects and gc the shadow store.
     Gc {
         /// Drop snapshots older than this many days.

@@ -72,6 +72,7 @@ kaal rewind --steps 3      # go back 3 snapshots
 kaal rewind --agent claude # undo ONLY claude's mutations
 kaal handoff --clipboard   # packet for the next agent, on your clipboard
 kaal run -- cargo test     # run tests; failures feed the handoff packet
+kaal blame src/main.rs     # per-file agent timeline ("blame for agents")
 kaal gc --keep-days 7      # prune old shadow objects
 ```
 
@@ -86,6 +87,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 | `kaal rewind --to ID` | Restore to an exact snapshot id. |
 | `kaal handoff [--to FMT] [--clipboard]` | Compiles a token-efficient context packet: branch + changed-file summary, active diff vs `HEAD`, and **`PREVIOUSLY_FAILED_APPROACHES`** — diffs of rewound agent attempts plus captured failing test output — so the next model doesn't repeat them. `--to claude|codex|kimi|markdown`. |
 | `kaal run -- <cmd>` | Runs a command (e.g. tests), streams output, snapshots the result with a pass/fail badge, and journals failures into the handoff packet. Exit code is propagated. |
+| `kaal blame <file>` | Per-file agent timeline: every snapshot that touched the file, who made the change, and the line delta — "blame for agents" on uncommitted work. Works on deleted files. |
 | `kaal gc [--keep-days N]` | Squashes shadow history older than N days into self-contained snapshots and runs `git gc` inside `.git/kaal-shadow`. |
 
 ## Attribution

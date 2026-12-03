@@ -507,7 +507,13 @@ impl ShadowGit {
             let cn = it.next().unwrap_or("").to_string();
             let ce = it.next().unwrap_or("").to_string();
             let ct = it.next().unwrap_or("0").trim_end_matches("\x04\n").to_string();
-            let msg = it.next().unwrap_or("").trim_end_matches('\x04').trim().to_string();
+            // %B output ends with "}\n\x04\n" — strip the \x04 record
+            // terminator AND surrounding whitespace, in either order.
+            let msg = it
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c: char| c == '\x04' || c.is_whitespace())
+                .to_string();
             if id.is_empty() {
                 continue;
             }
@@ -521,6 +527,48 @@ impl ShadowGit {
                 committer_email: ce,
                 committer_ts: ct.parse().unwrap_or(0),
                 message: msg,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Per-file agent timeline ("blame for agents"): every shadow snapshot
+    /// that touched `path`, oldest first, with that file's line delta.
+    pub fn blame_file(&self, path: &str) -> Result<Vec<BlameEntry>> {
+        let commits = self.commits_full()?;
+        let mut out = Vec::new();
+        for (i, c) in commits.iter().enumerate() {
+            let Ok(meta) = serde_json::from_str::<SnapshotMeta>(&c.message) else {
+                continue;
+            };
+            if !meta.files.iter().any(|f| f == path) {
+                continue;
+            }
+            // Linear single-branch history: parent is the previous commit,
+            // or the empty tree for the root snapshot.
+            let parent = if i == 0 {
+                EMPTY_TREE.to_string()
+            } else {
+                commits[i - 1].id.clone()
+            };
+            let raw = self.git_str(&[
+                "diff", "--numstat", "--no-renames", &parent, &c.id, "--", path,
+            ])?;
+            let (mut added, mut deleted) = (0u64, 0u64);
+            for line in raw.lines() {
+                let mut it = line.split('\t');
+                if let (Some(a), Some(d)) = (it.next(), it.next()) {
+                    added += a.parse::<u64>().unwrap_or(0);
+                    deleted += d.parse::<u64>().unwrap_or(0);
+                }
+            }
+            out.push(BlameEntry {
+                ts: meta.ts,
+                agent: meta.agent,
+                kind: meta.kind,
+                added,
+                deleted,
+                commit: c.id.clone(),
             });
         }
         Ok(out)
@@ -645,6 +693,17 @@ fn now_unix() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// One row of `kaal blame` output: which snapshot touched a file, by whom.
+#[derive(Debug, Clone)]
+pub struct BlameEntry {
+    pub ts: String,
+    pub agent: String,
+    pub kind: String,
+    pub added: u64,
+    pub deleted: u64,
+    pub commit: String,
 }
 
 /// Full commit info used by gc rewriting.
