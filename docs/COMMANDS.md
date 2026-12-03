@@ -112,6 +112,7 @@ kaal handoff --to claude        # wrapped for Claude
 kaal handoff --to codex         # wrapped for Codex
 kaal handoff --to kimi          # wrapped for Kimi
 kaal handoff --clipboard        # copies to clipboard instead of printing
+kaal handoff --transcripts      # + recent agent session digests (see below)
 ```
 
 **What's inside the packet:**
@@ -120,9 +121,15 @@ kaal handoff --clipboard        # copies to clipboard instead of printing
 2. **Active diff** — your uncommitted changes vs the last real commit (truncated to keep it token-efficient).
 3. **`PREVIOUSLY_FAILED_APPROACHES`** — this is the important part. It lists:
    - diffs of things you (or an agent) tried and then **rewound** — so the next model doesn't retry the same dead end,
-   - output from **failing test runs** recorded via `kaal run` — including the error text.
+   - output from **failing test runs** recorded via `kaal run` or `kaal watch --test-cmd` — including the error text.
+4. **Recent agent session transcripts** *(only with `--transcripts`)* — auto-detected tails (~6KB each, max 3) of the most recent sessions for this repo:
+   - **Claude Code** — newest `.jsonl` session under `~/.claude/projects/<this-repo>/`
+   - **Codex CLI** — newest `rollout-*.jsonl` under `~/.codex/sessions/` whose recorded working directory matches this repo
+   - **Aider** — `.aider.chat.history.md` in the repo root
 
-**Typical workflow:** Claude gets stuck → you rewind its bad attempt → `kaal handoff --to codex --clipboard` → paste into Codex → Codex sees exactly what was tried and why it failed.
+   Tool-call arguments and JSON noise are stripped; you get the actual conversation — what was asked, what was tried, what failed. This is the "the note is the summary, the transcript is the record" problem solved automatically: no more manually pasting session logs into the next agent's prompt.
+
+**Typical workflow:** Claude gets stuck → you rewind its bad attempt → `kaal handoff --to codex --clipboard --transcripts` → paste into Codex → Codex sees the diff, the dead ends, *and* what you two discussed before it went off the rails.
 
 The packet is also saved to `.git/kaal-shadow/handoff-latest.md` every time.
 

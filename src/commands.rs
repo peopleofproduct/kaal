@@ -301,9 +301,9 @@ fn repo_rel_path(root: &std::path::Path, p: &str) -> String {
 }
 
 /// `kaal handoff` entry point.
-pub fn handoff_cmd(to: &str, clipboard: bool) -> Result<()> {
+pub fn handoff_cmd(to: &str, clipboard: bool, transcripts: bool) -> Result<()> {
     let (repo, shadow) = open()?;
-    let packet = handoff::build_packet(&repo.root, &shadow, to)?;
+    let packet = handoff::build_packet(&repo.root, &shadow, to, transcripts)?;
     let path = handoff::write_latest(&shadow, &packet)?;
     if clipboard {
         handoff::copy_clipboard(&packet)?;

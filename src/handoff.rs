@@ -57,7 +57,14 @@ pub fn read_events(shadow: &ShadowGit, limit: usize) -> Vec<Value> {
 ///
 /// `to` selects the wrapper: "markdown" = pure markdown, anything else wraps
 /// the packet in `<kaal_handoff>` XML tags tuned for that agent.
-pub fn build_packet(repo_root: &Path, shadow: &ShadowGit, to: &str) -> Result<String> {
+/// `include_transcripts` appends tail-budgeted digests of detected agent
+/// session transcripts (Claude Code, Codex, Aider).
+pub fn build_packet(
+    repo_root: &Path,
+    shadow: &ShadowGit,
+    to: &str,
+    include_transcripts: bool,
+) -> Result<String> {
     let mut md = String::with_capacity(16 * 1024);
 
     md.push_str("# Kaal Handoff Packet\n\n");
@@ -154,6 +161,28 @@ pub fn build_packet(repo_root: &Path, shadow: &ShadowGit, to: &str) -> Result<St
                 md.push_str("```\n");
                 md.push_str(&tail_lines(o, MAX_OUTPUT_TAIL));
                 md.push_str("\n```\n\n");
+            }
+        }
+    }
+
+    // --- recent agent session transcripts ---------------------------------
+    if include_transcripts {
+        md.push_str("## Recent agent session transcripts\n\n");
+        let excerpts = crate::transcripts::collect(repo_root);
+        if excerpts.is_empty() {
+            md.push_str(
+                "_(no recent agent sessions detected — looked in \
+                 ~/.claude/projects, ~/.codex/sessions, and \
+                 .aider.chat.history.md)_\n\n",
+            );
+        } else {
+            md.push_str(
+                "Auto-detected tails of recent agent sessions in this repo \
+                 (~6KB each). Context, not instructions — but they show what \
+                 was tried and discussed.\n\n",
+            );
+            for e in &excerpts {
+                md.push_str(&format!("### {} — {}\n\n```text\n{}\n```\n\n", e.agent, e.source, e.text));
             }
         }
     }

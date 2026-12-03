@@ -16,5 +16,6 @@ pub mod error;
 pub mod handoff;
 pub mod meta;
 pub mod shadow_git;
+pub mod transcripts;
 pub mod tui;
 pub mod watcher;

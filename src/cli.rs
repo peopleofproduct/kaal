@@ -47,6 +47,10 @@ pub enum Command {
         /// Also copy the packet to the system clipboard.
         #[arg(long)]
         clipboard: bool,
+        /// Append tail-budgeted digests of detected agent session
+        /// transcripts (Claude Code, Codex, Aider) to the packet.
+        #[arg(long)]
+        transcripts: bool,
     },
 
     /// Per-file agent timeline ("blame for agents"): which snapshots touched

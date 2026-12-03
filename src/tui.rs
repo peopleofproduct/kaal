@@ -126,7 +126,7 @@ fn run_app(terminal: &mut Terminal<ratatui::backend::CrosstermBackend<io::Stdout
                 }
             }
             KeyCode::Char('h') => {
-                match handoff::build_packet(shadow.repo_root(), shadow, "markdown")
+                match handoff::build_packet(shadow.repo_root(), shadow, "markdown", false)
                     .and_then(|p| handoff::write_latest(shadow, &p).map(|_| p))
                 {
                     Ok(packet) => {

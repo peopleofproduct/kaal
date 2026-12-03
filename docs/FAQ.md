@@ -101,15 +101,19 @@ If they're in snapshots *after* your rewind target, rewinding removes them — b
 
 ### What's actually in a handoff packet?
 
-Three things: your current branch + changed-file summary, the active uncommitted diff vs `HEAD`, and `PREVIOUSLY_FAILED_APPROACHES` — diffs of rewound attempts plus failing test output from `kaal run`. It's designed to be pasted directly into another agent's prompt.
+Three things by default: your current branch + changed-file summary, the active uncommitted diff vs `HEAD`, and `PREVIOUSLY_FAILED_APPROACHES` — diffs of rewound attempts plus failing test output from `kaal run` / `kaal watch --test-cmd`. With `--transcripts` it also appends tail-budgeted digests (~6KB each, max 3) of detected agent session logs — Claude Code, Codex, and Aider sessions for this repo. It's designed to be pasted directly into another agent's prompt.
 
 ### Which agents does `--to` support?
 
 `markdown` (default, plain), `claude`, `codex`, `kimi`. The agent-specific versions just wrap the same markdown in XML-ish tags with a hint comment — the content is identical. If your agent isn't listed, `markdown` works fine everywhere.
 
+### What does `--transcripts` read, and is it safe?
+
+It's **opt-in** (off by default) and **local-only** — nothing is uploaded anywhere; the packet is just text you paste wherever you want. It reads the most recent session file for this repo from `~/.claude/projects/<repo>/`, `~/.codex/sessions/` (matched by recorded working directory), and `.aider.chat.history.md`. Only conversational text is extracted — tool-call arguments and raw JSON are stripped — and each excerpt is capped at ~6KB. If a transcript contains secrets you pasted into a chat, they'll be in the excerpt too, so skim before sharing the packet.
+
 ### Does the packet leak my whole codebase?
 
-No — it's token-efficient by design. The active diff is truncated (~400 lines), each failed-approach entry is capped (~150 lines diff + ~120 lines output), and only the last few journal entries are included. It's a summary, not a repo dump.
+No — it's token-efficient by design. The active diff is truncated (~400 lines), each failed-approach entry is capped (~150 lines diff + ~120 lines output), only the last few journal entries are included, and `--transcripts` excerpts are capped at ~6KB each. It's a summary, not a repo dump.
 
 ### Can I hand off to a human teammate?
 

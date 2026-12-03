@@ -183,6 +183,32 @@ fn blame_shows_per_file_agent_timeline() {
 }
 
 #[test]
+fn handoff_transcripts_flag_includes_session_digest() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Fake an aider session history in the repo.
+    fs::write(
+        root.join(".aider.chat.history.md"),
+        "# aider chat\n\nuser: tried rewriting auth module\nassistant: that broke 14 tests, reverted\n",
+    )
+    .unwrap();
+
+    // Without the flag: no transcript section.
+    let o = kaal(root, &["handoff"]);
+    assert!(o.status.success());
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("session transcripts"));
+
+    // With the flag: digest is included.
+    let o = kaal(root, &["handoff", "--transcripts"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let packet = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(packet.contains("Recent agent session transcripts"), "{packet}");
+    assert!(packet.contains("aider"), "{packet}");
+    assert!(packet.contains("broke 14 tests"), "{packet}");
+}
+
+#[test]
 fn watch_test_cmd_badges_failures() {
     let tmp = init_repo();
     let root = tmp.path();
