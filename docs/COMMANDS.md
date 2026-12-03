@@ -45,10 +45,22 @@ kaal watch --all-worktrees
 - `--test-cmd` runs in the **primary** worktree only (the one you launched `kaal` from).
 - To inspect a worktree's timeline, `cd` into it and run `kaal ui` / `kaal rewind` / `kaal handoff` as usual — every command works per-worktree.
 
+**Run it in the background** — the watcher is designed to be always-on, so you don't have to babysit a terminal:
+
+```sh
+kaal watch --daemon        # detached background process
+kaal status                # is it alive? pid, heartbeat, last snapshot, test badge
+kaal watch --stop          # graceful stop (SIGINT — final snapshot is flushed)
+```
+
+- The daemon survives your terminal closing (it's `setsid`-detached on Unix, a detached process on Windows) and logs to `.git/kaal-shadow/watch.log`.
+- Liveness is a **heartbeat**: the watcher refreshes `watch.pid` every ~2s. `kaal status` cross-checks the pid against the process table, so it can't be fooled by a stale file — and a crashed watcher never blocks a new `kaal watch` for more than a few seconds.
+- Starting a second watcher on the same repo is **refused** while one is alive — no more silent double-watchers fighting over the shadow index.
+- `--daemon` combines with the other flags: `kaal watch --daemon --all-worktrees --test-cmd "npm test"`.
+
 **Good to know:**
 
-- It's meant to run in the background in a spare terminal while you work.
-- `Ctrl+C` stops it cleanly and saves a final snapshot — nothing is lost.
+- In the foreground, `Ctrl+C` stops it cleanly and saves a final snapshot — nothing is lost.
 - Snapshots live in `.git/kaal-shadow/` inside your repo's `.git` folder. They're invisible to `git status` and `git log`.
 
 ---

@@ -36,7 +36,18 @@ pub enum Command {
         /// Each worktree keeps its own isolated shadow timeline.
         #[arg(long)]
         all_worktrees: bool,
+        /// Run the watcher detached in the background (logs to
+        /// .git/kaal-shadow/watch.log). Check with `kaal status`.
+        #[arg(long, conflicts_with = "stop")]
+        daemon: bool,
+        /// Stop the running watcher for this repo (sends SIGTERM; the
+        /// watcher flushes a final snapshot and exits cleanly).
+        #[arg(long, conflicts_with = "daemon")]
+        stop: bool,
     },
+
+    /// Show whether a watcher is running for this repo, plus snapshot stats.
+    Status,
 
     /// Interactive timeline scrubber (also the default when run with no args).
     Ui,

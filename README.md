@@ -69,6 +69,9 @@ cd your-repo
 kaal watch                 # background timeline recorder (Ctrl+C to stop)
 kaal watch --test-cmd "npm test"   # + auto test badge & failure journal
 kaal watch --all-worktrees         # watch every git worktree of the repo
+kaal watch --daemon                # run detached in background
+kaal status                        # is the watcher alive? last snapshot?
+kaal watch --stop                  # stop the watcher gracefully
 kaal                       # or: interactive TUI timeline scrubber
 kaal rewind --steps 3      # go back 3 snapshots
 kaal rewind --agent claude # undo ONLY claude's mutations
@@ -83,7 +86,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 
 | Command | What it does |
 |---|---|
-| `kaal watch [--test-cmd CMD] [--all-worktrees]` | Watches the working tree (debounced ~250ms, respects `.gitignore` + nested `.gitignore` files). Every batch becomes a shadow commit tagged with the attributed agent/process. With `--test-cmd`, the command runs before each snapshot in the primary worktree: snapshots are badged pass/fail, `last-run.json` is updated, and failures are journaled into handoff packets — catching silent breakage while agents work. With `--all-worktrees`, every `git worktree` of the repo is watched; each keeps its own isolated shadow timeline (run `kaal ui`/`rewind`/`handoff` inside the worktree to inspect it). |
+| `kaal watch [--test-cmd CMD] [--all-worktrees] [--daemon] [--stop]` | Watches the working tree (debounced ~250ms, respects `.gitignore` + nested `.gitignore` files). Every batch becomes a shadow commit tagged with the attributed agent/process. With `--test-cmd`, the command runs before each snapshot in the primary worktree: snapshots are badged pass/fail, `last-run.json` is updated, and failures are journaled into handoff packets — catching silent breakage while agents work. With `--all-worktrees`, every `git worktree` of the repo is watched; each keeps its own isolated shadow timeline (run `kaal ui`/`rewind`/`handoff` inside the worktree to inspect it). `--daemon` detaches it to the background; `--stop` shuts it down cleanly. A second watcher on the same repo is refused while one is alive. |
 | `kaal ui` / `kaal` | Interactive ratatui timeline: left pane = snapshots color-coded by agent with `+a -d` stats; right pane = unified diff. Keys: `j/k` scrub, `f` filter by agent, `r` rewind (reversible — a recovery snapshot is taken first), `h` handoff, `q` quit. |
 | `kaal rewind --steps N` | Restore the working tree to N snapshots ago. |
 | `kaal rewind --agent NAME` | Selectively undo only mutations attributed to `NAME`. Files whose *latest* change came from a human or another agent are never touched. |
@@ -92,6 +95,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 | `kaal run -- <cmd>` | Runs a command (e.g. tests), streams output, snapshots the result with a pass/fail badge, and journals failures into the handoff packet. Exit code is propagated. |
 | `kaal blame <file>` | Per-file agent timeline: every snapshot that touched the file, who made the change, and the line delta — "blame for agents" on uncommitted work. Works on deleted files. |
 | `kaal gc [--keep-days N]` | Squashes shadow history older than N days into self-contained snapshots and runs `git gc` inside `.git/kaal-shadow`. |
+| `kaal status` | Shows whether a watcher is alive (pid + heartbeat), how many worktrees it covers, the last snapshot, and the last test badge. |
 
 ## Attribution
 

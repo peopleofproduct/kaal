@@ -310,6 +310,50 @@ fn watch_all_worktrees_snapshots_each() {
 }
 
 #[test]
+fn daemon_lifecycle_status_and_stop() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Fresh repo: status reports never-run.
+    let o = kaal(root, &["status"]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("never run"));
+
+    // Start daemon.
+    let o = kaal(root, &["watch", "--daemon"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+
+    // Poll status until heartbeat appears (daemon needs a moment to boot).
+    let mut running = false;
+    for _ in 0..40 {
+        let o = kaal(root, &["status"]);
+        if String::from_utf8_lossy(&o.stdout).contains("RUNNING") {
+            running = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    assert!(running, "daemon never reported RUNNING");
+
+    // Daemon captures a change.
+    fs::write(root.join("a.txt"), "daemon saw this\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2000));
+
+    // Second watcher refused while daemon alive.
+    let o = kaal(root, &["watch", "--daemon"]);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("already running"));
+
+    // Stop it.
+    let o = kaal(root, &["watch", "--stop"]);
+    assert!(o.status.success());
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+
+    let o = kaal(root, &["status"]);
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(out.contains("not running"), "{out}");
+    assert!(out.contains("snapshots: 1 total"), "{out}");
+}
+
+#[test]
 fn gc_runs_and_keeps_recent() {
     let tmp = init_repo();
     let root = tmp.path();

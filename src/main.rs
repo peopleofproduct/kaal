@@ -10,7 +10,12 @@ fn main() {
             // Ctrl+C inside the TUI is handled as a key event.
             kaal::tui::run(&sh)
         }),
-        Some(Command::Watch { test_cmd, all_worktrees }) => {
+        Some(Command::Watch { test_cmd, all_worktrees, daemon, stop }) => {
+            if stop {
+                commands::stop_cmd()
+            } else if daemon {
+                commands::daemon_cmd(test_cmd, all_worktrees)
+            } else {
             let shutdown = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let flag = shutdown.clone();
             ctrlc::set_handler(move || flag.store(true, std::sync::atomic::Ordering::SeqCst))
@@ -28,7 +33,9 @@ fn main() {
                 };
                 w.run(&shadows, shutdown)
             })
+            }
         }
+        Some(Command::Status) => commands::status_cmd(),
         Some(Command::Rewind(args)) => commands::rewind(&args),
         Some(Command::Handoff { to, clipboard, transcripts }) => {
             commands::handoff_cmd(&to, clipboard, transcripts)

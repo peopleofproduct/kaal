@@ -13,7 +13,7 @@ use notify::{Event, EventKind, RecursiveMode, Watcher as NotifyWatcher};
 use serde_json::json;
 
 use crate::attribution::detect_agent;
-use crate::error::Result;
+use crate::error::{KaalError, Result};
 use crate::handoff;
 use crate::meta::{epoch_to_iso8601, SnapshotMeta};
 use crate::shadow_git::ShadowGit;
@@ -128,6 +128,41 @@ impl Watcher {
             watcher.watch(root, RecursiveMode::Recursive)?;
         }
 
+        // --- liveness pidfiles ------------------------------------------------
+        // `watch.pid` (JSON + mtime heartbeat every ~2s) in EVERY watched
+        // shadow store lets `kaal status` / `--daemon` / `--stop` work from
+        // any worktree. Refuse to start if any target store already has a
+        // live watcher — two watchers on one shadow index only produce
+        // lock contention.
+        let pid_paths: Vec<PathBuf> = shadows
+            .iter()
+            .map(|sh| sh.dir().join("watch.pid"))
+            .collect();
+        for p in &pid_paths {
+            if pidfile_alive(p) {
+                let pid = read_pidfile(p);
+                return Err(KaalError::Msg(format!(
+                    "kaal watch is already running for this repo (pid {pid}). \
+                     Check `kaal status`, stop it with `kaal watch --stop`."
+                )));
+            }
+        }
+        let pid_info = json!({
+            "pid": std::process::id(),
+            "started": epoch_to_iso8601(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0)
+            ),
+            "worktrees": shadows.len(),
+            "test_cmd": self.test_cmd,
+        });
+        for p in &pid_paths {
+            let _ = write_pidfile(p, &pid_info);
+        }
+        let mut last_beat = Instant::now();
+
         if shadows.len() == 1 {
             eprintln!(
                 "kaal watch: tracking {} (shadow store: {})",
@@ -153,6 +188,14 @@ impl Watcher {
             if due {
                 self.flush(shadows)?;
             }
+            // Heartbeat: refresh pidfile mtime every ~2s so `kaal status`
+            // can distinguish a live watcher from a stale pidfile.
+            if last_beat.elapsed() >= Duration::from_secs(2) {
+                for p in &pid_paths {
+                    let _ = write_pidfile(p, &pid_info);
+                }
+                last_beat = Instant::now();
+            }
             if shutdown.load(Ordering::SeqCst) {
                 // Final flush so Ctrl+C never loses the last batch.
                 if !self.pending.lock().unwrap().is_empty() {
@@ -160,6 +203,11 @@ impl Watcher {
                 }
                 break;
             }
+        }
+        // Clean shutdown: remove the pidfiles so status reports "not running"
+        // immediately rather than waiting for heartbeat staleness.
+        for p in &pid_paths {
+            let _ = std::fs::remove_file(p);
         }
         Ok(())
     }
@@ -252,6 +300,68 @@ impl Watcher {
 /// under `.git/worktrees/<name>/` rather than the main `.git/`.
 fn is_linked_worktree(shadow: &ShadowGit) -> bool {
     shadow.dir().components().any(|c| c.as_os_str() == "worktrees")
+}
+
+// ---------------------------------------------------------------------------
+// watch.pid liveness file — shared with `kaal status` / `--daemon` / `--stop`
+// ---------------------------------------------------------------------------
+
+/// Heartbeat older than this means the watcher is dead (or the pidfile is
+/// stale from a `kill -9`).
+pub const PIDFILE_STALE_AFTER: Duration = Duration::from_secs(15);
+
+/// Write the watcher pidfile (JSON) — mtime doubles as the heartbeat.
+pub fn write_pidfile(path: &Path, info: &serde_json::Value) -> Result<()> {
+    if let Some(par) = path.parent() {
+        std::fs::create_dir_all(par)?;
+    }
+    std::fs::write(path, serde_json::to_string_pretty(info)?)?;
+    Ok(())
+}
+
+/// Read the pid out of a pidfile (0 if unreadable).
+pub fn read_pidfile(path: &Path) -> u32 {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("pid").and_then(|p| p.as_u64()))
+        .map(|p| p as u32)
+        .unwrap_or(0)
+}
+
+/// Whether the pid in a pidfile is a live process (via sysinfo).
+pub fn pid_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    sys.process(sysinfo::Pid::from_u32(pid)).is_some()
+}
+
+/// A pidfile counts as "alive" only while its heartbeat is fresh AND the
+/// recorded pid is a live process — a stale file from a crashed/killed
+/// watcher must not block a new `kaal watch` or fool `kaal status`.
+pub fn pidfile_alive(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    let fresh = std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .map(|age| age < PIDFILE_STALE_AFTER)
+        .unwrap_or(false);
+    fresh && pid_alive(read_pidfile(path))
+}
+
+/// Age of the last heartbeat, if the pidfile exists.
+pub fn pidfile_age(path: &Path) -> Option<Duration> {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()?
+        .elapsed()
+        .ok()
 }
 
 /// Run a shell command, returning (exit code, combined output). A spawn

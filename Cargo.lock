@@ -596,6 +596,7 @@ dependencies = [
  "crossterm",
  "ctrlc",
  "ignore",
+ "libc",
  "notify",
  "ratatui",
  "serde",

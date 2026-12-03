@@ -46,7 +46,11 @@ It's stored as standard Git objects inside your own `.git` folder — same secur
 
 ### What if two `kaal watch` processes run at once?
 
-They'd both try to write to the same shadow index. Git's own `index.lock` mechanism prevents corruption — one will win, the other may error briefly. It's not harmful, just wasteful. Run one watcher per repo.
+They can't — starting a second watcher on the same repo is refused while one is alive (the first one's heartbeat is fresh). If you somehow end up with two (e.g. one was `kill -9`'d seconds ago), Git's `index.lock` still prevents corruption. Check `kaal status` to see what's running.
+
+### Can the watcher run in the background?
+
+Yes — `kaal watch --daemon` detaches it (survives terminal close; logs to `.git/kaal-shadow/watch.log`). `kaal status` shows whether it's alive via a heartbeat pidfile, and `kaal watch --stop` shuts it down gracefully with a final snapshot. It deliberately does *not* install OS services (launchd/systemd) — you control the lifecycle.
 
 ### Does it work with `git worktree`?
 

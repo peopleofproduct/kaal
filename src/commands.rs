@@ -351,6 +351,180 @@ fn repo_rel_path(root: &std::path::Path, p: &str) -> String {
         .join("/")
 }
 
+/// `kaal status`: is a watcher alive for this repo? Plus snapshot stats.
+pub fn status_cmd() -> Result<()> {
+    use crate::watcher::{pidfile_age, read_pidfile, PIDFILE_STALE_AFTER};
+    let cwd = std::env::current_dir()?;
+    let repo = Repo::discover(&cwd)?;
+    let shadow_dir = repo.shadow_dir();
+    println!("repo: {}", repo.root.display());
+
+    if !shadow_dir.exists() {
+        println!("watcher: not running (kaal has never run here)");
+        println!("snapshots: none");
+        return Ok(());
+    }
+    let shadow = ShadowGit::open_or_init(repo)?;
+    let pid_path = shadow.dir().join("watch.pid");
+
+    let alive = pidfile_age(&pid_path)
+        .map(|age| age < PIDFILE_STALE_AFTER && crate::watcher::pid_alive(read_pidfile(&pid_path)))
+        .unwrap_or(false);
+    if alive {
+        let pid = read_pidfile(&pid_path);
+        let age = pidfile_age(&pid_path).unwrap_or_default();
+        let info = std::fs::read_to_string(&pid_path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok());
+        println!("watcher: RUNNING (pid {pid}, heartbeat {}s ago)", age.as_secs());
+        if let Some(v) = info {
+            if let Some(wt) = v.get("worktrees").and_then(|w| w.as_u64()) {
+                println!("worktrees covered: {wt}");
+            }
+            if let Some(tc) = v.get("test_cmd").and_then(|t| t.as_str()) {
+                println!("test-cmd: {tc}");
+            }
+            if let Some(st) = v.get("started").and_then(|s| s.as_str()) {
+                println!("started: {st}");
+            }
+        }
+        println!("stop with: kaal watch --stop");
+    } else if pid_path.exists() {
+        let age = pidfile_age(&pid_path).unwrap_or_default();
+        let pid = read_pidfile(&pid_path);
+        println!(
+            "watcher: NOT running (stale pidfile — pid {pid}, last heartbeat {}s ago)",
+            age.as_secs()
+        );
+        println!("clean up with: kaal watch --stop");
+    } else {
+        println!("watcher: not running");
+    }
+
+    if shadow.head()?.is_none() {
+        println!("snapshots: none yet");
+        return Ok(());
+    }
+    let snaps = shadow.list(1)?;
+    if let Some(s) = snaps.first() {
+        println!(
+            "snapshots: {} total — last @ {} by {} ({})",
+            shadow.count()?,
+            s.meta.ts,
+            s.meta.agent,
+            s.meta.kind
+        );
+        if let Some(ts) = &s.meta.test_status {
+            println!("last test badge: {ts}");
+        }
+    } else {
+        println!("snapshots: none yet");
+    }
+    Ok(())
+}
+
+/// `kaal watch --daemon`: spawn a detached watcher process.
+pub fn daemon_cmd(test_cmd: Option<String>, all_worktrees: bool) -> Result<()> {
+    let (_repo, shadow) = open()?;
+    let pid_path = shadow.dir().join("watch.pid");
+    if crate::watcher::pidfile_alive(&pid_path) {
+        let pid = crate::watcher::read_pidfile(&pid_path);
+        println!("kaal watch is already running (pid {pid}) — see `kaal status`");
+        return Ok(());
+    }
+
+    let exe = std::env::current_exe()?;
+    let log_path = shadow.dir().join("watch.log");
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)?;
+
+    let mut cmd = Command::new(exe);
+    cmd.arg("watch");
+    if let Some(c) = &test_cmd {
+        cmd.args(["--test-cmd", c]);
+    }
+    if all_worktrees {
+        cmd.arg("--all-worktrees");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::from(log.try_clone()?))
+        .stderr(Stdio::from(log));
+    detach(&mut cmd);
+
+    let child = cmd.spawn()?;
+    println!("kaal watch daemon started (pid {})", child.id());
+    println!("log: {}", log_path.display());
+    println!("check: kaal status    stop: kaal watch --stop");
+    Ok(())
+}
+
+/// Detach `cmd` from the controlling terminal so it survives shell exit.
+/// Unix: setsid via pre_exec. Windows: detached process, no console window.
+#[cfg(unix)]
+fn detach(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    unsafe extern "C" {
+        fn setsid() -> i32;
+    }
+    unsafe {
+        cmd.pre_exec(|| {
+            setsid();
+            Ok(())
+        });
+    }
+}
+
+#[cfg(windows)]
+fn detach(cmd: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW
+    cmd.creation_flags(0x0000_0008 | 0x0000_0200 | 0x0800_0000);
+}
+
+#[cfg(not(any(unix, windows)))]
+fn detach(_cmd: &mut Command) {}
+
+/// `kaal watch --stop`: SIGTERM the running watcher (it flushes + exits).
+pub fn stop_cmd() -> Result<()> {
+    let (_repo, shadow) = open()?;
+    let pid_path = shadow.dir().join("watch.pid");
+    if !pid_path.exists() {
+        println!("no watcher pidfile — nothing to stop");
+        return Ok(());
+    }
+    let pid = crate::watcher::read_pidfile(&pid_path);
+    if pid == 0 {
+        println!("pidfile unreadable — removing it");
+        let _ = std::fs::remove_file(&pid_path);
+        return Ok(());
+    }
+
+    // SIGINT (not SIGTERM): the watcher's ctrlc handler catches it and runs
+    // the graceful path — final flush + pidfile cleanup.
+    #[cfg(unix)]
+    let status = Command::new("kill")
+        .args(["-INT", &pid.to_string()])
+        .status();
+    #[cfg(windows)]
+    let status = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .status();
+    #[cfg(not(any(unix, windows)))]
+    let status: std::io::Result<std::process::ExitStatus> = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "stop unsupported on this platform",
+    ));
+
+    match status {
+        Ok(s) if s.success() => println!("stop signal sent to watcher pid {pid}"),
+        Ok(s) => println!("kill exited with {s} (pid {pid} may already be gone)"),
+        Err(e) => return Err(KaalError::Msg(format!("failed to signal pid {pid}: {e}"))),
+    }
+    Ok(())
+}
+
 /// `kaal handoff` entry point.
 pub fn handoff_cmd(to: &str, clipboard: bool, transcripts: bool) -> Result<()> {
     let (repo, shadow) = open()?;
