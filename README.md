@@ -120,7 +120,7 @@ New here? Start with **[docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)** — 
 ## Development
 
 ```sh
-cargo test          # 12 tests: shadow isolation, selective rewind, handoff packets, CLI e2e
+cargo test          # 29 tests: shadow isolation, selective rewind, handoff packets, worktrees, daemon lifecycle, CLI e2e
 cargo build --release
 ```
 
