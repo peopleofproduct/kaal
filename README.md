@@ -58,7 +58,7 @@ cargo install --path .
 **From crates.io** (once published):
 
 ```sh
-cargo install kaal
+cargo install kaal-git   # installs the `kaal` binary
 ```
 
 ## Quickstart

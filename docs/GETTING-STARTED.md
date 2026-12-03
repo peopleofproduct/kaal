@@ -54,7 +54,7 @@ This compiles `kaal` and puts the `kaal` command on your PATH automatically.
 ### Option C: crates.io (once published)
 
 ```sh
-cargo install kaal
+cargo install kaal-git   # installs the `kaal` binary
 ```
 
 ---

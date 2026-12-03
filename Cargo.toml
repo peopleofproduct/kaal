@@ -1,5 +1,5 @@
 [package]
-name = "kaal"
+name = "kaal-git"
 version = "0.1.0"
 edition = "2021"
 description = "Zero-config Shadow-Git Time Machine and Cross-Agent Context Handoff engine for AI coding agents"
