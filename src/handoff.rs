@@ -89,6 +89,20 @@ pub fn build_packet(
         md.push_str("```\n\n");
     }
 
+    // --- git stashes -------------------------------------------------------
+    // Stashes are shared across agents AND worktrees — a next agent that
+    // can't see them may redo (or worse, `stash pop` over) someone's WIP.
+    let stash = git(repo_root, &["stash", "list"]).unwrap_or_default();
+    let stash_lines: Vec<&str> = stash.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !stash_lines.is_empty() {
+        md.push_str("## Git stashes\n\n```\n");
+        for l in stash_lines.iter().take(50) {
+            md.push_str(l);
+            md.push('\n');
+        }
+        md.push_str("```\n\n_Stashes are shared across agents and worktrees — inspect before re-doing or popping work that may not be yours._\n\n");
+    }
+
     // --- active diff ------------------------------------------------------
     let diff = git(repo_root, &["diff", "HEAD", "--no-renames"])
         .unwrap_or_default();

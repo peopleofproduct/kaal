@@ -183,6 +183,23 @@ fn blame_shows_per_file_agent_timeline() {
 }
 
 #[test]
+fn handoff_packet_lists_git_stashes() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Create a stash entry (shared-state hazard the packet must surface).
+    fs::write(root.join("a.txt"), "stashed work\n").unwrap();
+    git(root, &["stash", "push", "-m", "wip: agent experiment"]);
+
+    let o = kaal(root, &["handoff"]);
+    assert!(o.status.success());
+    let packet = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(packet.contains("## Git stashes"), "{packet}");
+    assert!(packet.contains("wip: agent experiment"), "{packet}");
+    assert!(packet.contains("stash@{0}"), "{packet}");
+}
+
+#[test]
 fn handoff_transcripts_flag_includes_session_digest() {
     let tmp = init_repo();
     let root = tmp.path();

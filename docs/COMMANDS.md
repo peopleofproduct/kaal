@@ -130,11 +130,12 @@ kaal handoff --transcripts      # + recent agent session digests (see below)
 **What's inside the packet:**
 
 1. **Repo state** — current branch and a summary of changed files.
-2. **Active diff** — your uncommitted changes vs the last real commit (truncated to keep it token-efficient).
-3. **`PREVIOUSLY_FAILED_APPROACHES`** — this is the important part. It lists:
+2. **Git stashes** — `git stash list` output (when non-empty). Stashes are shared across agents *and* worktrees, so the next agent can see WIP that isn't yours before re-doing or popping it.
+3. **Active diff** — your uncommitted changes vs the last real commit (truncated to keep it token-efficient).
+4. **`PREVIOUSLY_FAILED_APPROACHES`** — this is the important part. It lists:
    - diffs of things you (or an agent) tried and then **rewound** — so the next model doesn't retry the same dead end,
    - output from **failing test runs** recorded via `kaal run` or `kaal watch --test-cmd` — including the error text.
-4. **Recent agent session transcripts** *(only with `--transcripts`)* — auto-detected tails (~6KB each, max 3) of the most recent sessions for this repo:
+5. **Recent agent session transcripts** *(only with `--transcripts`)* — auto-detected tails (~6KB each, max 3) of the most recent sessions for this repo:
    - **Claude Code** — newest `.jsonl` session under `~/.claude/projects/<this-repo>/`
    - **Codex CLI** — newest `rollout-*.jsonl` under `~/.codex/sessions/` whose recorded working directory matches this repo
    - **Aider** — `.aider.chat.history.md` in the repo root

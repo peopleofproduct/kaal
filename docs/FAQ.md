@@ -105,7 +105,7 @@ If they're in snapshots *after* your rewind target, rewinding removes them — b
 
 ### What's actually in a handoff packet?
 
-Three things by default: your current branch + changed-file summary, the active uncommitted diff vs `HEAD`, and `PREVIOUSLY_FAILED_APPROACHES` — diffs of rewound attempts plus failing test output from `kaal run` / `kaal watch --test-cmd`. With `--transcripts` it also appends tail-budgeted digests (~6KB each, max 3) of detected agent session logs — Claude Code, Codex, and Aider sessions for this repo. It's designed to be pasted directly into another agent's prompt.
+Three things by default: your current branch + changed-file summary, any `git stash list` entries (stashes are shared across agents and worktrees — the next agent should see WIP that isn't theirs), the active uncommitted diff vs `HEAD`, and `PREVIOUSLY_FAILED_APPROACHES` — diffs of rewound attempts plus failing test output from `kaal run` / `kaal watch --test-cmd`. With `--transcripts` it also appends tail-budgeted digests (~6KB each, max 3) of detected agent session logs — Claude Code, Codex, and Aider sessions for this repo. It's designed to be pasted directly into another agent's prompt.
 
 ### Which agents does `--to` support?
 

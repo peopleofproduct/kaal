@@ -88,7 +88,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 | `kaal rewind --steps N` | Restore the working tree to N snapshots ago. |
 | `kaal rewind --agent NAME` | Selectively undo only mutations attributed to `NAME`. Files whose *latest* change came from a human or another agent are never touched. |
 | `kaal rewind --to ID` | Restore to an exact snapshot id. |
-| `kaal handoff [--to FMT] [--clipboard] [--transcripts]` | Compiles a token-efficient context packet: branch + changed-file summary, active diff vs `HEAD`, **`PREVIOUSLY_FAILED_APPROACHES`** (rewound diffs + failing test output), and optionally tail-budgeted digests of detected agent session transcripts (Claude Code, Codex, Aider). `--to claude|codex|kimi|markdown`. |
+| `kaal handoff [--to FMT] [--clipboard] [--transcripts]` | Compiles a token-efficient context packet: branch + changed-file summary, `git stash list` (shared-state warning), active diff vs `HEAD`, **`PREVIOUSLY_FAILED_APPROACHES`** (rewound diffs + failing test output), and optionally tail-budgeted digests of detected agent session transcripts (Claude Code, Codex, Aider). `--to claude|codex|kimi|markdown`. |
 | `kaal run -- <cmd>` | Runs a command (e.g. tests), streams output, snapshots the result with a pass/fail badge, and journals failures into the handoff packet. Exit code is propagated. |
 | `kaal blame <file>` | Per-file agent timeline: every snapshot that touched the file, who made the change, and the line delta — "blame for agents" on uncommitted work. Works on deleted files. |
 | `kaal gc [--keep-days N]` | Squashes shadow history older than N days into self-contained snapshots and runs `git gc` inside `.git/kaal-shadow`. |
