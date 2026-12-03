@@ -6,39 +6,39 @@ Plain answers to the questions people actually ask. If yours isn't here, [open a
 
 ## Basics
 
-### Do I need to be a Git expert to use kaal?
+### Do I need to be a Git expert to use kaal git?
 
-No. If you can run `git init` and `git commit`, you can use `kaal`. The mental model is just "a time machine for your files that lives next to Git but doesn't touch it."
+No. If you can run `git init` and `git commit`, you can use kaal git. The mental model is just "a time machine for your files that lives next to Git but doesn't touch it."
 
-### Does kaal replace Git?
+### Does kaal git replace Git?
 
-No — and it shouldn't. Git is for *committed* history: branches, reviews, releases. `kaal` is for the *uncommitted* chaos in between: agent edits, half-finished refactors, experimental changes you might want to undo. They complement each other.
+No — and it shouldn't. Git is for *committed* history: branches, reviews, releases. kaal git is for the *uncommitted* chaos in between: agent edits, half-finished refactors, experimental changes you might want to undo. They complement each other.
 
-### Will kaal slow down my editor or build tools?
+### Will kaal git slow down my editor or build tools?
 
-Barely. The watcher debounces events into ~4 snapshots per second *maximum*, and only when files actually change. Each snapshot is a `git add` + commit on a private index — typically tens of milliseconds. If you're doing heavy builds (`cargo build`, `npm install`), those generate lots of events but `kaal` ignores gitignored output anyway.
+Barely. The watcher debounces events into ~4 snapshots per second *maximum*, and only when files actually change. Each snapshot is a `git add` + commit on a private index — typically tens of milliseconds. If you're doing heavy builds (`cargo build`, `npm install`), those generate lots of events but kaal git ignores gitignored output anyway.
 
 ### Does it work on Windows / Mac / Linux?
 
-Yes. Prebuilt binaries for macOS (Intel + Apple Silicon), Linux (x86_64 + ARM64, glibc + musl), and Windows x86_64. `kaal` shells out to your system `git`, so you need Git installed — which you already do if you're using this.
+Yes. Prebuilt binaries for macOS (Intel + Apple Silicon), Linux (x86_64 + ARM64, glibc + musl), and Windows x86_64. kaal git shells out to your system `git`, so you need Git installed — which you already do if you're using this.
 
 ---
 
 ## Safety & privacy
 
-### Can kaal break my repo or lose my work?
+### Can kaal git break my repo or lose my work?
 
-`kaal` is designed so the answer is "no," and here's why:
+kaal git is designed so the answer is "no," and here's why:
 
 - It **never writes** to `.git/index`, `.git/HEAD`, or your real history. There's a test proving 50 snapshots leave `git status` and `git log` bit-identical.
 - Every rewind first takes a recovery snapshot, so even a mistaken rewind is undoable.
 - Worst case: `rm -rf .git/kaal-shadow` and you're exactly where you started — your real repo is untouched.
 
-The only files `kaal` writes in your project are inside `.git/kaal-shadow/` — invisible to Git and to your editor's file tree.
+The only files kaal git writes in your project are inside `.git/kaal-shadow/` — invisible to Git and to your editor's file tree.
 
 ### Does anything get sent over the network?
 
-No. `kaal` is 100% local. No telemetry, no accounts, no phone-home, no update checker. What happens in your repo stays in your repo.
+No. kaal git is 100% local. No telemetry, no accounts, no phone-home, no update checker. What happens in your repo stays in your repo.
 
 ### Is my code safe in `.git/kaal-shadow`?
 
@@ -60,19 +60,19 @@ Yes — each worktree gets its own isolated shadow timeline automatically, becau
 
 ## How attribution works
 
-### How does kaal know which agent made a change?
+### How does kaal git know which agent made a change?
 
 It scans running OS processes when a batch of file changes flushes. It looks for known agent process names (`claude`, `codex`, `cursor`, `kimi`, `aider`, etc.) and checks if their command line references your project folder. Best match wins; if nothing matches, it's tagged `human`.
 
 ### What if I have Claude AND Codex running?
 
-`kaal` picks the most likely candidate — the one whose command line mentions your repo, with ties broken toward the more recently started process. It's a heuristic, not a guarantee. For ambiguous cases, use `kaal rewind --steps N` or `--to <id>` for precise control instead of `--agent`.
+kaal git picks the most likely candidate — the one whose command line mentions your repo, with ties broken toward the more recently started process. It's a heuristic, not a guarantee. For ambiguous cases, use `kaal rewind --steps N` or `--to <id>` for precise control instead of `--agent`.
 
 ### What about changes I make in my editor?
 
 Tagged as `human` (or the editor's process name if it matches — `code`, `vim`, `cursor`, etc.). Your manual edits and agent edits are distinguishable in the timeline by color.
 
-### Can I lie to kaal about attribution?
+### Can I lie to kaal git about attribution?
 
 There's no config for it — attribution is automatic. If it's wrong often in your setup, [open an issue](https://github.com/peopleofproduct/kaal/issues) with your process list (`ps aux | grep -E "claude|codex|cursor"`) and we'll improve the heuristics.
 
@@ -170,7 +170,7 @@ You're not in a Git repo (or `git` isn't installed). `cd` into a repo first, or 
 ### "kaal watch" shows no snapshots
 
 - Are you editing files *inside* the repo? Changes outside the watched root don't count.
-- Is everything you're touching gitignored? If so, `kaal` correctly ignores it — check `.gitignore`.
+- Is everything you're touching gitignored? If so, kaal git correctly ignores it — check `.gitignore`.
 - Wait ~300ms after your last edit — the debounce needs a quiet moment.
 - Try `KAAL_WATCH_DEBUG=1 kaal watch` to see raw events.
 
@@ -194,7 +194,7 @@ It shouldn't — it lives inside `.git/`. If you see it, something exotic is goi
 
 ### I deleted `.git/kaal-shadow` by accident
 
-Your real repo is 100% fine — `kaal` will just recreate the shadow store on next use. You lost the snapshot history, but nothing else.
+Your real repo is 100% fine — kaal git will just recreate the shadow store on next use. You lost the snapshot history, but nothing else.
 
 ---
 

@@ -1,6 +1,6 @@
-# Use Cases — how teams actually use kaal
+# Use Cases — how teams actually use kaal git
 
-Real scenarios, from solo devs to platform teams. If one of these sounds like your Monday morning, `kaal` was built for you.
+Real scenarios, from solo devs to platform teams. If one of these sounds like your Monday morning, kaal git was built for you.
 
 ---
 
@@ -100,7 +100,7 @@ The packet summarizes the entire working-tree state — branch, changed files, a
 
 ---
 
-## What kaal is NOT
+## What kaal git is NOT
 
 - **Not a replacement for Git.** It doesn't commit, push, branch, or replace code review. Think of it as a flight recorder for your working directory.
 - **Not a backup tool.** Snapshots live inside `.git/kaal-shadow/` — if you delete `.git`, they're gone. For real backups, use your normal backup/CI systems.

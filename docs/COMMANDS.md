@@ -1,4 +1,4 @@
-# kaal Command Reference
+# kaal git Command Reference
 
 Every command, every flag, with examples you can copy and paste. Run `kaal --help` or `kaal <command> --help` any time for the built-in version of this.
 
@@ -89,7 +89,7 @@ kaal ui
 | `h` | **Handoff** — build a context packet, copy to clipboard |
 | `q` / `Esc` | Quit |
 
-**About `r` (rewind):** before rewinding, `kaal` silently takes a "recovery" snapshot of the current state. So a rewind is itself undoable — scrub back or `kaal rewind --steps 1` to go forward again.
+**About `r` (rewind):** before rewinding, kaal git silently takes a "recovery" snapshot of the current state. So a rewind is itself undoable — scrub back or `kaal rewind --steps 1` to go forward again.
 
 ---
 
@@ -112,7 +112,7 @@ kaal rewind --agent claude
 kaal rewind --agent codex
 ```
 
-This is the killer feature. It only reverts files whose **latest** change was made by that agent. If a human (or another agent) touched the same file afterwards, that file is left alone — `kaal` never clobbers work it can't attribute to the target agent.
+This is the killer feature. It only reverts files whose **latest** change was made by that agent. If a human (or another agent) touched the same file afterwards, that file is left alone — kaal git never clobbers work it can't attribute to the target agent.
 
 ### Go to an exact snapshot
 

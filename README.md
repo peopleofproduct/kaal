@@ -1,10 +1,10 @@
-# kaal
+# kaal git
 
 **Stop babysitting 4 AI agents that break your repo.**
 
-`kaal` is a zero-config **Shadow-Git Time Machine** and **Cross-Agent Context Handoff** engine for developers running AI coding agents — Claude Code, Codex CLI, Cursor, Kimi Code, Aider, and friends — on the same repository.
+kaal git is a zero-config **Shadow-Git Time Machine** and **Cross-Agent Context Handoff** engine for developers running AI coding agents — Claude Code, Codex CLI, Cursor, Kimi Code, Aider, and friends — on the same repository.
 
-Native IDE checkpoints only track a single session, pollute your real `git log`, or lose context the moment you switch models mid-task. `kaal` gives you a private, isolated timeline of *everything* that happens in your working tree — attributed to the process that did it — and compiles lossless handoff packets so the next agent never repeats a failed approach.
+Native IDE checkpoints only track a single session, pollute your real `git log`, or lose context the moment you switch models mid-task. kaal git gives you a private, isolated timeline of *everything* that happens in your working tree — attributed to the process that did it — and compiles lossless handoff packets so the next agent never repeats a failed approach.
 
 ```
 $ git status            # your repo: completely untouched, always
@@ -15,7 +15,7 @@ $ git log               # your history: completely untouched, always
 
 ## How it works
 
-`kaal` never touches `.git/index`, `.git/HEAD`, or your real history. Instead it maintains an isolated bare Git object store at `.git/kaal-shadow/` and drives it with `GIT_DIR` / `GIT_INDEX_FILE` / `GIT_WORK_TREE` plumbing. Every mutation batch becomes an atomic shadow commit whose message is a JSON metadata record: timestamp, attributed agent, changed paths, and `+/-` line stats.
+kaal git never touches `.git/index`, `.git/HEAD`, or your real history. Instead it maintains an isolated bare Git object store at `.git/kaal-shadow/` and drives it with `GIT_DIR` / `GIT_INDEX_FILE` / `GIT_WORK_TREE` plumbing. Every mutation batch becomes an atomic shadow commit whose message is a JSON metadata record: timestamp, attributed agent, changed paths, and `+/-` line stats.
 
 ```
  your repo                          .git/kaal-shadow/  (isolated)
@@ -87,7 +87,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 | Command | What it does |
 |---|---|
 | `kaal watch [--test-cmd CMD] [--all-worktrees] [--daemon] [--stop]` | Watches the working tree (debounced ~250ms, respects `.gitignore` + nested `.gitignore` files). Every batch becomes a shadow commit tagged with the attributed agent/process. With `--test-cmd`, the command runs before each snapshot in the primary worktree: snapshots are badged pass/fail, `last-run.json` is updated, and failures are journaled into handoff packets — catching silent breakage while agents work. With `--all-worktrees`, every `git worktree` of the repo is watched; each keeps its own isolated shadow timeline (run `kaal ui`/`rewind`/`handoff` inside the worktree to inspect it). `--daemon` detaches it to the background; `--stop` shuts it down cleanly. A second watcher on the same repo is refused while one is alive. |
-| `kaal ui` / `kaal` | Interactive ratatui timeline: left pane = snapshots color-coded by agent with `+a -d` stats; right pane = unified diff. Keys: `j/k` scrub, `f` filter by agent, `r` rewind (reversible — a recovery snapshot is taken first), `h` handoff, `q` quit. |
+| `kaal ui` / kaal git | Interactive ratatui timeline: left pane = snapshots color-coded by agent with `+a -d` stats; right pane = unified diff. Keys: `j/k` scrub, `f` filter by agent, `r` rewind (reversible — a recovery snapshot is taken first), `h` handoff, `q` quit. |
 | `kaal rewind --steps N` | Restore the working tree to N snapshots ago. |
 | `kaal rewind --agent NAME` | Selectively undo only mutations attributed to `NAME`. Files whose *latest* change came from a human or another agent are never touched. |
 | `kaal rewind --to ID` | Restore to an exact snapshot id. |
@@ -99,7 +99,7 @@ kaal gc --keep-days 7      # prune old shadow objects
 
 ## Attribution
 
-On every mutation batch, `kaal` scans live OS processes (`sysinfo`) and attributes the batch to the most likely author: known agents (`claude`, `codex`, `cursor`, `kimi`, `aider`, `gemini`, `copilot`, `cline`, `opencode`, …) score higher when their command line references the repo; otherwise you get `human` (or a generic runtime like `node`/`python`). Attribution is a heuristic — it tells you *which runaway agent* to rewind, not a forensic proof.
+On every mutation batch, kaal git scans live OS processes (`sysinfo`) and attributes the batch to the most likely author: known agents (`claude`, `codex`, `cursor`, `kimi`, `aider`, `gemini`, `copilot`, `cline`, `opencode`, …) score higher when their command line references the repo; otherwise you get `human` (or a generic runtime like `node`/`python`). Attribution is a heuristic — it tells you *which runaway agent* to rewind, not a forensic proof.
 
 ## Safety guarantees
 
