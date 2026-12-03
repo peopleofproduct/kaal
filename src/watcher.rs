@@ -20,11 +20,6 @@ use crate::shadow_git::ShadowGit;
 
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
-/// Paths we never snapshot.
-fn is_shadow_path(p: &Path, shadow_dir: &Path) -> bool {
-    p.starts_with(shadow_dir)
-}
-
 /// Build a gitignore matcher for the repo (root .gitignore + nested ones are
 /// handled by `ignore` crate's `Walk` — here we use the root matcher plus
 /// per-directory matchers via `Gitignore::matched` on each ancestor is overkill;
@@ -32,9 +27,11 @@ fn is_shadow_path(p: &Path, shadow_dir: &Path) -> bool {
 /// `skip_entry` style filtering handles `.git` explicitly).
 pub struct Watcher {
     /// Debounce state shared between notify thread and flusher thread.
-    pending: Arc<Mutex<Vec<PathBuf>>>,
+    /// Each entry is (target index into the shadows slice, changed path).
+    pending: Arc<Mutex<Vec<(usize, PathBuf)>>>,
     last_event: Arc<Mutex<Instant>>,
     /// Optional command run before each snapshot (`watch --test-cmd`).
+    /// With multiple worktrees it runs in the primary (index 0) only.
     test_cmd: Option<String>,
 }
 
@@ -55,23 +52,41 @@ impl Watcher {
         self
     }
 
-    /// Run the watch loop. Blocks until `shutdown` is set (Ctrl+C) — on
-    /// shutdown it flushes one final snapshot and returns.
+    /// Run the watch loop over one or more worktrees. Blocks until
+    /// `shutdown` is set (Ctrl+C) — on shutdown it flushes one final
+    /// snapshot per dirty worktree and returns.
+    ///
+    /// `shadows[0]` is the primary worktree: `--test-cmd` runs there only.
+    /// Each worktree keeps its own isolated shadow store, so snapshots
+    /// never collide across branches.
     pub fn run(
         &self,
-        shadow: &ShadowGit,
+        shadows: &[ShadowGit],
         shutdown: Arc<AtomicBool>,
     ) -> Result<()> {
-        let root = shadow.repo_root().to_path_buf();
-        let shadow_dir = shadow.dir().to_path_buf();
-
-        // Gitignore matcher: root + all nested .gitignore files.
-        let gi = std::sync::Arc::new(IgnoreMatcher::new(&root));
+        if shadows.is_empty() {
+            return Err(crate::error::KaalError::Msg("no worktrees to watch".into()));
+        }
+        // Watch targets: root + per-root gitignore matcher + shadow dir.
+        let mut roots: Vec<PathBuf> = Vec::new();
+        let mut ignores: Vec<std::sync::Arc<IgnoreMatcher>> = Vec::new();
+        let mut shadow_dirs: Vec<PathBuf> = Vec::new();
+        for sh in shadows {
+            let root = sh.repo_root().to_path_buf();
+            roots.push(root.clone());
+            ignores.push(std::sync::Arc::new(IgnoreMatcher::new(&root)));
+            shadow_dirs.push(sh.dir().to_path_buf());
+        }
+        // Longest-prefix match wins if worktree roots ever nest.
+        let mut match_order: Vec<usize> = (0..roots.len()).collect();
+        match_order.sort_by_key(|&i| std::cmp::Reverse(roots[i].components().count()));
 
         let pending_for_cb = self.pending.clone();
         let last_event_for_cb = self.last_event.clone();
-        let shadow_dir_for_cb = shadow_dir.clone();
-        let gi_for_cb = gi.clone();
+        let roots_for_cb = roots.clone();
+        let ignores_for_cb = ignores.clone();
+        let match_order_for_cb = match_order.clone();
+        let shadow_dirs_for_cb = shadow_dirs.clone();
 
         let mut watcher = notify::recommended_watcher(
             move |res: notify::Result<Event>| {
@@ -85,18 +100,23 @@ impl Watcher {
                     ) {
                         let mut paths = pending_for_cb.lock().unwrap();
                         for p in event.paths {
-                            // Normalise: notify gives absolute paths already
-                            // when watching an absolute root.
-                            if is_shadow_path(&p, &shadow_dir_for_cb) {
+                            // Route the event to its worktree by longest
+                            // root prefix.
+                            let Some(&idx) = match_order_for_cb.iter().find(|&&i| {
+                                p.starts_with(&roots_for_cb[i])
+                            }) else {
+                                continue;
+                            };
+                            if shadow_dirs_for_cb.iter().any(|d| p.starts_with(d)) {
                                 continue;
                             }
                             if p.components().any(|c| c.as_os_str() == ".git") {
                                 continue;
                             }
-                            if gi_for_cb.is_ignored(&p, p.is_dir()) {
+                            if ignores_for_cb[idx].is_ignored(&p, p.is_dir()) {
                                 continue;
                             }
-                            paths.push(p);
+                            paths.push((idx, p));
                         }
                         *last_event_for_cb.lock().unwrap() = Instant::now();
                     }
@@ -104,14 +124,23 @@ impl Watcher {
             },
         )?;
 
-        watcher.watch(&root, RecursiveMode::Recursive)?;
+        for root in &roots {
+            watcher.watch(root, RecursiveMode::Recursive)?;
+        }
 
-        eprintln!(
-            "kaal watch: tracking {} (shadow store: {})",
-            root.display(),
-            shadow_dir.display()
-        );
-        eprintln!("Press Ctrl+C to stop. Snapshots land in .git/kaal-shadow.");
+        if shadows.len() == 1 {
+            eprintln!(
+                "kaal watch: tracking {} (shadow store: {})",
+                roots[0].display(),
+                shadow_dirs[0].display()
+            );
+        } else {
+            eprintln!("kaal watch: tracking {} worktrees", shadows.len());
+            for (i, r) in roots.iter().enumerate() {
+                eprintln!("  [{}] {}", if i == 0 { "primary" } else { "      " }, r.display());
+            }
+        }
+        eprintln!("Press Ctrl+C to stop. Snapshots land in each worktree's shadow store.");
 
         // Debounce flusher: poll every 50ms; flush 250ms after last event.
         loop {
@@ -122,12 +151,12 @@ impl Watcher {
                 !pending_empty && le.elapsed() >= DEBOUNCE
             };
             if due {
-                self.flush(shadow, &root)?;
+                self.flush(shadows)?;
             }
             if shutdown.load(Ordering::SeqCst) {
                 // Final flush so Ctrl+C never loses the last batch.
                 if !self.pending.lock().unwrap().is_empty() {
-                    self.flush(shadow, &root)?;
+                    self.flush(shadows)?;
                 }
                 break;
             }
@@ -135,54 +164,94 @@ impl Watcher {
         Ok(())
     }
 
-    /// Take a snapshot for the pending batch.
-    fn flush(&self, shadow: &ShadowGit, root: &Path) -> Result<()> {
-        // Feedback-loop guard: while a rewind holds `.git/kaal-shadow/.rewinding`,
-        // postpone the flush. Pending paths are kept (not cleared) so genuine
-        // concurrent edits are still captured once the guard lifts — and the
-        // rewind's own post-snapshot makes a follow-up flush dedup to HEAD.
-        if crate::shadow_git::rewinding_active(shadow.dir()) {
+    /// Take snapshots for all pending batches, grouped by worktree.
+    fn flush(&self, shadows: &[ShadowGit]) -> Result<()> {
+        let pending: Vec<(usize, PathBuf)> =
+            std::mem::take(&mut *self.pending.lock().unwrap());
+        if pending.is_empty() {
             return Ok(());
         }
-        let files: Vec<PathBuf> = std::mem::take(&mut *self.pending.lock().unwrap());
+        // Group paths per worktree, preserving order.
+        let mut by_target: HashMap<usize, Vec<PathBuf>> = HashMap::new();
+        for (idx, p) in pending {
+            by_target.entry(idx).or_default().push(p);
+        }
+        for (idx, files) in by_target {
+            let sh = &shadows[idx];
+            // Feedback-loop guard: while a rewind holds `.rewinding` in this
+            // worktree's shadow store, re-queue its paths and skip — they
+            // flush on the next cycle once the guard lifts.
+            if crate::shadow_git::rewinding_active(sh.dir()) {
+                let mut pend = self.pending.lock().unwrap();
+                for f in files {
+                    pend.push((idx, f));
+                }
+                continue;
+            }
+            self.flush_one(sh, files, idx == 0)?;
+        }
+        Ok(())
+    }
+
+    /// Snapshot one worktree's pending batch.
+    fn flush_one(&self, shadow: &ShadowGit, files: Vec<PathBuf>, run_tests: bool) -> Result<()> {
         if files.is_empty() {
             return Ok(());
         }
+        let root = shadow.repo_root();
         let agent = detect_agent(root);
         let mut meta = SnapshotMeta::new(agent, "watch");
+        if is_linked_worktree(shadow) {
+            // Tag linked-worktree snapshots so logs/forensics can tell them apart.
+            if let Some(name) = root.file_name() {
+                meta.note = Some(format!("worktree:{}", name.to_string_lossy()));
+            }
+        }
         if let Some(cmd) = &self.test_cmd {
-            // Run BEFORE the snapshot so the badge lands on the commit that
-            // captured this state, and any test side-effects are recorded too.
-            let (code, output) = run_shell(root, cmd);
-            let pass = code == 0;
-            meta.test_status = Some(if pass { "pass" } else { "fail" }.into());
-            record_run_result(shadow, cmd, code, &output);
-            if !pass {
-                eprintln!("[kaal] tests FAILED ({cmd}) — tail:");
-                for line in output.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
-                    eprintln!("       {line}");
+            if run_tests {
+                // Run BEFORE the snapshot so the badge lands on the commit
+                // that captured this state, and test side-effects are
+                // recorded too.
+                let (code, output) = run_shell(root, cmd);
+                let pass = code == 0;
+                meta.test_status = Some(if pass { "pass" } else { "fail" }.into());
+                record_run_result(shadow, cmd, code, &output);
+                if !pass {
+                    eprintln!("[kaal] tests FAILED ({cmd}) — tail:");
+                    for line in output.lines().rev().take(8).collect::<Vec<_>>().into_iter().rev() {
+                        eprintln!("       {line}");
+                    }
+                    let _ = handoff::log_event(
+                        shadow,
+                        "run",
+                        json!({
+                            "cmd": cmd,
+                            "exit_code": code,
+                            "output": tail_lines(&output, 120),
+                            "source": "watch --test-cmd",
+                        }),
+                    );
+                } else {
+                    eprintln!("[kaal] tests pass ({cmd})");
                 }
-                let _ = handoff::log_event(
-                    shadow,
-                    "run",
-                    json!({
-                        "cmd": cmd,
-                        "exit_code": code,
-                        "output": tail_lines(&output, 120),
-                        "source": "watch --test-cmd",
-                    }),
-                );
             } else {
-                eprintln!("[kaal] tests pass ({cmd})");
+                meta.test_status = read_test_status(shadow);
             }
         } else {
             meta.test_status = read_test_status(shadow);
         }
         let id = shadow.snapshot(meta)?;
         let short = &id[..id.len().min(8)];
-        eprintln!("[kaal] snapshot {short} ({files_len} paths)", files_len = files.len());
+        let wt = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        eprintln!("[kaal] snapshot {short} @ {wt} ({} paths)", files.len());
         Ok(())
     }
+}
+
+/// Whether this shadow store belongs to a linked worktree — its dir lives
+/// under `.git/worktrees/<name>/` rather than the main `.git/`.
+fn is_linked_worktree(shadow: &ShadowGit) -> bool {
+    shadow.dir().components().any(|c| c.as_os_str() == "worktrees")
 }
 
 /// Run a shell command, returning (exit code, combined output). A spawn
@@ -414,14 +483,14 @@ mod tests {
         let w = Watcher::new();
 
         // Simulate pending fs events for a file the "rewind" will touch.
-        w.pending.lock().unwrap().push(root.join("a.txt"));
+        w.pending.lock().unwrap().push((0, root.join("a.txt")));
         fs::write(root.join("a.txt"), "rewound\n").unwrap();
 
         let before = sh.count().unwrap();
 
         // Guard active -> flush must be a no-op and pending must be retained.
         let guard = RewindGuard::new(&sh).unwrap();
-        w.flush(&sh, &root).unwrap();
+        w.flush(std::slice::from_ref(&sh)).unwrap();
         assert_eq!(sh.count().unwrap(), before, "guard must suppress snapshot");
         assert!(
             !w.pending.lock().unwrap().is_empty(),
@@ -432,7 +501,7 @@ mod tests {
         // Guard lifted -> flush proceeds and snapshots the change.
         drop(guard);
         assert!(!crate::shadow_git::rewinding_active(sh.dir()));
-        w.flush(&sh, &root).unwrap();
+        w.flush(std::slice::from_ref(&sh)).unwrap();
         assert_eq!(sh.count().unwrap(), before + 1, "post-guard flush must snapshot");
     }
 
@@ -444,11 +513,11 @@ mod tests {
         let root = tmp.path().to_path_buf();
         let w = Watcher::new().with_test_cmd("echo boom >&2; exit 3");
 
-        w.pending.lock().unwrap().push(root.join("a.txt"));
+        w.pending.lock().unwrap().push((0, root.join("a.txt")));
         fs::write(root.join("a.txt"), "changed\n").unwrap();
 
         let before = sh.count().unwrap();
-        w.flush(&sh, &root).unwrap();
+        w.flush(std::slice::from_ref(&sh)).unwrap();
         assert_eq!(sh.count().unwrap(), before + 1);
 
         // Snapshot carries the fail badge.
@@ -475,11 +544,11 @@ mod tests {
         let root = tmp.path().to_path_buf();
         let w = Watcher::new().with_test_cmd("true");
 
-        w.pending.lock().unwrap().push(root.join("a.txt"));
+        w.pending.lock().unwrap().push((0, root.join("a.txt")));
         fs::write(root.join("a.txt"), "changed\n").unwrap();
 
         let before = sh.count().unwrap();
-        w.flush(&sh, &root).unwrap();
+        w.flush(std::slice::from_ref(&sh)).unwrap();
         assert_eq!(sh.count().unwrap(), before + 1);
         assert_eq!(
             sh.list(1).unwrap()[0].meta.test_status.as_deref(),

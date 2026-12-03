@@ -19,6 +19,57 @@ pub fn open() -> Result<(Repo, ShadowGit)> {
     Ok((repo, shadow))
 }
 
+/// Open a shadow store for EVERY worktree of the current repo
+/// (`git worktree list`). Each linked worktree's `--absolute-git-dir`
+/// resolves to `.git/worktrees/<name>`, so each gets its own isolated
+/// `.git/kaal-shadow`-equivalent store — no path collisions between
+/// branches. The repo containing the cwd is always first (the "primary"
+/// worktree for `--test-cmd` and logging).
+pub fn open_worktrees() -> Result<Vec<ShadowGit>> {
+    use std::collections::HashSet;
+    let cwd = std::env::current_dir()?;
+    let primary = Repo::discover(&cwd)?;
+
+    let out = Command::new("git")
+        .args(["worktree", "list", "--porcelain"])
+        .current_dir(&primary.root)
+        .output()?;
+    if !out.status.success() {
+        return Err(KaalError::Msg("git worktree list failed".into()));
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+
+    let mut roots: Vec<std::path::PathBuf> = Vec::new();
+    for line in stdout.lines() {
+        if let Some(p) = line.strip_prefix("worktree ") {
+            let pb = std::path::PathBuf::from(p.trim());
+            if pb.is_dir() {
+                roots.push(pb);
+            }
+        }
+    }
+
+    // Primary worktree first, then the rest in git's order, deduped.
+    roots.sort_by_key(|r| if *r == primary.root { 0 } else { 1 });
+    roots.dedup();
+
+    let mut seen = HashSet::new();
+    let mut shadows = Vec::new();
+    for root in roots {
+        let Ok(repo) = Repo::discover(&root) else { continue };
+        if !seen.insert(repo.git_dir.clone()) {
+            continue;
+        }
+        if let Ok(sh) = ShadowGit::open_or_init(repo) {
+            shadows.push(sh);
+        }
+    }
+    if shadows.is_empty() {
+        return Err(KaalError::Msg("no worktrees could be opened".into()));
+    }
+    Ok(shadows)
+}
+
 /// Take a recovery snapshot of the current state, run `f` (which mutates the
 /// worktree), then take a post-action snapshot. Returns (pre_id, post_id).
 pub fn with_recovery_snapshots<F>(shadow: &ShadowGit, kind: &str, note: &str, f: F) -> Result<(String, String)>

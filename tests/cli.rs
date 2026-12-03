@@ -241,6 +241,58 @@ fn watch_test_cmd_badges_failures() {
 }
 
 #[test]
+fn watch_all_worktrees_snapshots_each() {
+    let tmp = init_repo();
+    let root = tmp.path();
+
+    // Add a linked worktree on its own branch.
+    let wt_tmp = tempfile::tempdir().unwrap();
+    let wt_root = wt_tmp.path();
+    let wt_root_str = wt_root.to_str().unwrap().to_string();
+    git(root, &["worktree", "add", &wt_root_str, "-b", "feat"]);
+    let wt_gitdir = git(wt_root, &["rev-parse", "--absolute-git-dir"]);
+    let wt_gitdir = wt_gitdir.trim();
+
+    // Watch ALL worktrees from the main checkout.
+    let mut watch = Command::new(env!("CARGO_BIN_EXE_kaal"))
+        .args(["watch", "--all-worktrees"])
+        .current_dir(root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    // Two recursive watches need time to register.
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+
+    // Edit in BOTH worktrees.
+    fs::write(root.join("a.txt"), "main change\n").unwrap();
+    fs::write(wt_root.join("a.txt"), "feat change\n").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3500));
+    let _ = watch.kill();
+    let _ = watch.wait();
+
+    // Each worktree got its own shadow snapshot in its own store.
+    assert!(shadow_log_count(root) >= 1, "main worktree not snapshotted");
+    let wt_count = git(
+        wt_root,
+        &["--git-dir", &format!("{wt_gitdir}/kaal-shadow"), "log", "--format=%H"],
+    )
+    .lines()
+    .count();
+    assert!(wt_count >= 1, "linked worktree not snapshotted");
+
+    // The linked-worktree snapshot is tagged with its worktree name.
+    let wt_log = git(
+        wt_root,
+        &["--git-dir", &format!("{wt_gitdir}/kaal-shadow"), "log", "--format=%B"],
+    );
+    assert!(wt_log.contains("worktree:"), "wt log: {wt_log}");
+
+    // Real repo state still clean: main repo has exactly 1 commit.
+    assert_eq!(git(root, &["log", "--format=%H"]).lines().count(), 1);
+}
+
+#[test]
 fn gc_runs_and_keeps_recent() {
     let tmp = init_repo();
     let root = tmp.path();

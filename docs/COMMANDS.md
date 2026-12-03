@@ -33,6 +33,18 @@ Each snapshot is badged `pass`/`fail`, `last-run.json` is updated (so the TUI ba
 
 Trade-off: the command runs on *every* debounced change batch, so pick something reasonably fast. It's the answer to "the agent said it was done but tests were silently broken".
 
+**Multiple worktrees** — if your agents each get their own `git worktree` (the isolation pattern a lot of teams use), one watcher can cover them all:
+
+```sh
+kaal watch --all-worktrees
+```
+
+- Discovers every worktree via `git worktree list` and watches them all from one process.
+- Each worktree gets its **own isolated shadow timeline** — snapshots from the `feat` worktree can never collide with `main`'s, because each worktree's shadow store lives in its own git dir (`.git/worktrees/<name>/`).
+- Snapshots from linked worktrees are tagged `worktree:<name>` in their metadata.
+- `--test-cmd` runs in the **primary** worktree only (the one you launched `kaal` from).
+- To inspect a worktree's timeline, `cd` into it and run `kaal ui` / `kaal rewind` / `kaal handoff` as usual — every command works per-worktree.
+
 **Good to know:**
 
 - It's meant to run in the background in a spare terminal while you work.

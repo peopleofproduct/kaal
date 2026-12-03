@@ -29,8 +29,13 @@ pub enum Command {
         /// Shell command run before each snapshot (e.g. --test-cmd "cargo test").
         /// Snapshots are badged pass/fail and failures are journaled into
         /// handoff packets — catches silent breakage while agents work.
+        /// With --all-worktrees it runs in the primary worktree only.
         #[arg(long)]
         test_cmd: Option<String>,
+        /// Watch every git worktree of this repo, not just the current one.
+        /// Each worktree keeps its own isolated shadow timeline.
+        #[arg(long)]
+        all_worktrees: bool,
     },
 
     /// Interactive timeline scrubber (also the default when run with no args).

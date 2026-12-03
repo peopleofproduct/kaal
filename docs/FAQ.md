@@ -48,6 +48,10 @@ It's stored as standard Git objects inside your own `.git` folder — same secur
 
 They'd both try to write to the same shadow index. Git's own `index.lock` mechanism prevents corruption — one will win, the other may error briefly. It's not harmful, just wasteful. Run one watcher per repo.
 
+### Does it work with `git worktree`?
+
+Yes — each worktree gets its own isolated shadow timeline automatically, because a linked worktree's git dir (`.git/worktrees/<name>`) is separate from the main `.git`. Run `kaal watch --all-worktrees` once to cover every worktree from a single process; then `cd` into any worktree and use `kaal ui` / `rewind` / `handoff` / `blame` as usual. Note: removing a worktree (`git worktree remove`) deletes its shadow history along with its git dir.
+
 ---
 
 ## How attribution works
