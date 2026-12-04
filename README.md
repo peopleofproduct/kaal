@@ -41,11 +41,17 @@ Because every shadow commit stores the *full* working tree, any snapshot is self
 
 ## Install
 
-**Prebuilt binaries** — download the archive for your platform from
-[GitHub Releases](https://github.com/peopleofproduct/kaal/releases)
+**From crates.io**:
+
+```sh
+cargo install kaal-git   # installs the `kaal` binary
+```
+
+**Prebuilt binaries** — when release assets are published, download the archive
+for your platform from [GitHub Releases](https://github.com/peopleofproduct/kaal/releases)
 (macOS Apple Silicon `aarch64-apple-darwin`, macOS Intel `x86_64-apple-darwin`,
-Linux `x86_64`/`aarch64` gnu+musl, Windows `x86_64-pc-windows-msvc`),
-verify it against `checksums.txt`, and put `kaal` on your `PATH`.
+Linux `x86_64`/`aarch64` gnu+musl, Windows `x86_64-pc-windows-msvc`), verify it
+against `checksums.txt`, and put `kaal` on your `PATH`.
 
 **From source** (requires a Rust toolchain and `git`):
 
@@ -53,12 +59,6 @@ verify it against `checksums.txt`, and put `kaal` on your `PATH`.
 git clone https://github.com/peopleofproduct/kaal
 cd kaal
 cargo install --path .
-```
-
-**From crates.io** (once published):
-
-```sh
-cargo install kaal-git   # installs the `kaal` binary
 ```
 
 ## Quickstart

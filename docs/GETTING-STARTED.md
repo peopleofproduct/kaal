@@ -16,32 +16,15 @@ That's the mess kaal git cleans up. It quietly records a private timeline of eve
 
 Pick whichever is easiest for you.
 
-### Option A: Prebuilt binary (fastest)
+### Option A: crates.io (fastest)
 
-1. Go to the [Releases page](https://github.com/peopleofproduct/kaal/releases).
-2. Download the file for your computer:
+You need a Rust toolchain (`rustup` is the easiest way) and `git` installed:
 
-   | Your machine | Download |
-   |---|---|
-   | Mac with Apple Silicon (M1/M2/M3/M4) | `kaal-aarch64-apple-darwin` |
-   | Mac with Intel processor | `kaal-x86_64-apple-darwin` |
-   | Linux x86_64 | `kaal-x86_64-unknown-linux-gnu` or `-musl` |
-   | Linux ARM64 (e.g. Raspberry Pi, ARM servers) | `kaal-aarch64-unknown-linux-gnu` |
-   | Windows x86_64 | `kaal-x86_64-pc-windows-msvc.exe` |
-
-3. Optional but recommended: check the file matches `checksums.txt` in the same release.
-4. Put the `kaal` file somewhere on your `PATH` (e.g. `/usr/local/bin` on Mac/Linux, or a folder you've added to PATH on Windows).
-5. Test it:
-
-   ```sh
-   kaal --version
-   ```
-
-   You should see something like `kaal 0.1.0`.
+```sh
+cargo install kaal-git   # installs the `kaal` binary
+```
 
 ### Option B: Build from source
-
-You need [Rust](https://rustup.rs) installed (`rustup` is the easiest way) and `git`.
 
 ```sh
 git clone https://github.com/peopleofproduct/kaal
@@ -51,11 +34,29 @@ cargo install --path .
 
 This compiles `kaal` and puts the `kaal` command on your PATH automatically.
 
-### Option C: crates.io (once published)
+### Option C: Prebuilt binary
 
-```sh
-cargo install kaal-git   # installs the `kaal` binary
-```
+When release assets are published on the [Releases page](https://github.com/peopleofproduct/kaal/releases):
+
+1. Download the file for your computer:
+
+   | Your machine | Download |
+   |---|---|
+   | Mac with Apple Silicon (M1/M2/M3/M4) | `kaal-aarch64-apple-darwin` |
+   | Mac with Intel processor | `kaal-x86_64-apple-darwin` |
+   | Linux x86_64 | `kaal-x86_64-unknown-linux-gnu` or `-musl` |
+   | Linux ARM64 (e.g. Raspberry Pi, ARM servers) | `kaal-aarch64-unknown-linux-gnu` |
+   | Windows x86_64 | `kaal-x86_64-pc-windows-msvc.exe` |
+
+2. Optional but recommended: check the file matches `checksums.txt` in the same release.
+3. Put the `kaal` file somewhere on your `PATH` (e.g. `/usr/local/bin` on Mac/Linux, or a folder you've added to PATH on Windows).
+4. Test it:
+
+   ```sh
+   kaal --version
+   ```
+
+   You should see something like `kaal 0.1.0`.
 
 ---
 
